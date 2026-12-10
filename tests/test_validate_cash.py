@@ -295,7 +295,10 @@ class ValidateCash(unittest.TestCase):
 
     def test_blocked_by_sources_with_reason(self):
         a = sample(); a["outcome"] = "BLOCCATO_DA_FONTI"; a["outcome_reason"] = "estratto conto citato ma non fornito"
-        self.assertEqual(validate(a), [])
+        self.bad(a, "BLOCCATO_DA_FONTI incompatibile")  # una posizione è calcolata: PARZIALE
+        a["positions"] = [by(a, "positions", "POS-02")]
+        a["positions"][0].update(opening=None, opening_position_id=None)
+        self.assertEqual([e for e in validate(a) if "BLOCCATO_DA_FONTI" in e], [])
 
     # garanzie e giudizi
     def test_no_guarantee_rating_threshold_or_advice(self):
@@ -316,6 +319,115 @@ class ValidateCash(unittest.TestCase):
         self.bad(a, "category")
         a = sample(); by(a, "flows", "FLW-01")["direction"] = "entrata"
         self.bad(a, "direction")
+
+    # --- correzioni dopo la prima prova con agente isolato ---
+    def test_due_date_null_allowed_with_declared_period(self):
+        a = sample(); f = by(a, "flows", "FLW-01"); f["due_date"] = None
+        self.assertEqual(validate(a), [])
+        f = by(a, "flows", "FLW-02"); f["due_date"] = None
+        self.assertEqual(validate(a), [])
+
+    def test_due_date_null_without_period_still_needs_missing_status(self):
+        a = sample(); f = by(a, "flows", "FLW-02"); f.update(due_date=None, period=None, reason="periodo non indicato")
+        self.bad(a, "dati mancanti (null)")
+        f["status"] = "MANCANTE"; f["source"] = None
+        self.assertFalse([e for e in validate(a) if "FLW-02: dati mancanti" in e])
+
+    def test_due_period_month(self):
+        a = sample(); f = by(a, "flows", "FLW-01"); f.update(due_date=None, due_period="2026-01")
+        self.assertEqual(validate(a), [])
+        f["due_period"] = "gennaio"
+        self.bad(a, "due_period: mese YYYY-MM")
+        f["due_period"] = "2026-06"
+        self.bad(a, "due_period: 2026-06 fuori dall'orizzonte")
+        f.update(due_date="2026-01-31", due_period="2026-02")
+        self.bad(a, "non coincide con il mese")
+
+    def test_complete_requires_due_date_and_category(self):
+        a = complete(); by(a, "flows", "FLW-01")["due_date"] = None
+        self.bad(a, "scadenza (due_date) non indicata")
+        a = complete(); by(a, "flows", "FLW-01")["category"] = None
+        self.bad(a, "categoria non indicata")
+
+    def test_category_null_allowed_with_reason_but_not_invented(self):
+        a = sample(); f = by(a, "flows", "FLW-02"); f["category"] = None
+        self.bad(a, "categoria null, motivo richiesto")
+        f["reason"] = "Categoria non indicata dall'utente"
+        self.assertEqual(validate(a), [])
+        f["category"] = "VARIE"
+        self.bad(a, "category")
+
+    def test_future_balance_only_as_forecast(self):
+        a = sample(); b = by(a, "balances", "CAS-01"); b["balance_date"] = "2026-01-31"
+        self.bad(a, "una cassa futura si registra come previsione")
+        b.update(forecast=True, status="IPOTESI", reason="Saldo atteso a fine mese dichiarato dall'utente", source=None)
+        self.assertFalse([e for e in validate(a) if "CAS-01" in e and "balance_date" in e])
+        b["status"] = "DICHIARATO"
+        self.bad(a, "saldo previsto (forecast true) ha stato IPOTESI o DA_CONFERMARE")
+        b.update(status="IPOTESI", balance_date="2026-01-04")
+        self.bad(a, "un saldo previsto ha balance_date successiva")
+
+    def test_forecast_balance_blocks_complete(self):
+        a = complete(); b = by(a, "balances", "CAS-01")
+        b.update(forecast=True, balance_date="2026-01-31", status="IPOTESI", reason="previsto")
+        self.bad(a, "COMPLETO")
+
+    def test_forecast_flow_with_missing_amount_allowed(self):
+        a = sample(); f = by(a, "flows", "FLW-05"); f["forecast"] = True
+        self.assertEqual(validate(a), [])
+        f.update(status="DICHIARATO", amount=1000, due_date=None, reason=None)
+        self.bad(a, "forecast true) ha stato IPOTESI")
+
+    def test_declared_zero_flow_allowed_and_computes(self):
+        a = sample(); f = by(a, "flows", "FLW-03"); f["amount"] = 0
+        p = by(a, "positions", "POS-01"); p["outflows"] = 60000; p["closing"] = 150000
+        by(a, "positions", "POS-02")["opening"] = 150000
+        self.assertEqual(validate(a), [])
+
+    def test_conflict_sources_report_amounts(self):
+        a = sample(); b = by(a, "balances", "CAS-02")
+        s1 = dict(SRC, amount=52000); s2 = dict(SRC2, amount=48000)
+        b.update(status="CONFLITTO_FONTI", reason="Banca e gestionale divergono", sources=[s1, s2])
+        self.assertEqual(validate(a), [])
+        s2["amount"] = 52000
+        self.bad(a, "importi riportati dalle fonti coincidono")
+        s2["amount"] = "48 mila"
+        self.bad(a, "sources[1].amount")
+
+    def test_scenario_flows_and_positions(self):
+        a = sample()
+        a["flows"].append({"id": "FLW-06", "direction": "incasso", "category": "CLIENTI", "description": "Incasso spostato di un mese",
+                           "period": "2026-02", "currency": "EUR", "amount": 90000, "due_date": None, "due_period": "2026-02",
+                           "forecast": True, "scenario": "ritardo cliente 1 mese", "status": "IPOTESI",
+                           "reason": "Scenario con parametro dell'utente", "source": None})
+        a["positions"].append({"id": "POS-03", "period": "2026-01", "scenario": "ritardo cliente 1 mese", "currency": "EUR",
+                               "opening_balance_id": "CAS-01", "opening_position_id": None, "flow_ids": ["FLW-02", "FLW-03"],
+                               "opening": 120000, "inflows": None, "outflows": 75000, "closing": None,
+                               "status": "MANCANTE", "reason": "Nessun incasso di gennaio nello scenario"})
+        self.assertEqual(validate(a), [])
+        # un flusso di scenario non entra in una posizione base
+        by(a, "positions", "POS-02")["flow_ids"].append("FLW-06")
+        self.bad(a, "appartiene allo scenario")
+        by(a, "positions", "POS-02")["flow_ids"].remove("FLW-06")
+        # un flusso di scenario è sempre IPOTESI con forecast true
+        by(a, "flows", "FLW-06").update(status="DICHIARATO", source=dict(SRC, examined=False))
+        self.bad(a, "flusso di scenario")
+
+    def test_scenario_position_is_always_hypothesis_and_not_in_peak(self):
+        a = complete()
+        a["flows"][0].update(status="IPOTESI", forecast=True, source=None)
+        a["positions"][0].update(status="IPOTESI")
+        a["positions"].append(dict(a["positions"][0], id="POS-02", scenario="alt", status="DICHIARATO"))
+        a["outcome"] = "PARZIALE"; a["outcome_reason"] = "scenario"; a["peak_need"] = {"value": 0, "status": "IPOTESI", "reason": None}
+        self.bad(a, "atteso IPOTESI")
+        a["positions"][1]["status"] = "IPOTESI"
+        self.assertFalse([e for e in validate(a) if "peak_need" in e or "POS-02" in e])
+
+    def test_placeholder_only_whole_value_rejected(self):
+        a = sample(); a["gaps"][0]["item"] = "Saldo del conto CAS-02 non indicato nel messaggio"
+        self.assertEqual(validate(a), [])
+        a["gaps"][0]["item"] = "non indicato"
+        self.bad(a, "intero valore del campo")
 
 
 if __name__ == "__main__":
