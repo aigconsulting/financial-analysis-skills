@@ -29,4 +29,4 @@ Analisi strutturata come in [analysis-template.md](references/analysis-template.
 - Separare l'analisi aziendale dalle regole dei bandi, che restano nei cataloghi funding.
 
 ## Stato di maturità
-Pilota. I casi di [test-cases.md](references/test-cases.md) sono definiti e non ancora eseguiti con un agente. Il validatore controlla forma e ricalcolabilità, non la qualità dell'analisi.
+Pilota. I casi di [test-cases.md](references/test-cases.md) sono stati eseguiti una volta con un agente a cui era stata fornita solo la skill ([eval-results.md](references/eval-results.md)); serie storiche e consolidato non sono ancora provati. Il validatore controlla forma e ricalcolabilità, non la qualità dell'analisi.
