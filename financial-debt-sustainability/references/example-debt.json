@@ -1,0 +1,129 @@
+{
+  "context": {
+    "subject": "Azienda demo SRL (dato sintetico)",
+    "currency": "EUR",
+    "period": "esercizio 2025",
+    "perimeter": "bilancio d'esercizio individuale",
+    "as_of": "2026-03-01"
+  },
+  "outcome": "PARZIALE",
+  "outcome_reason": "Tasso del finanziamento DEB-02 e limite del covenant COV-01 non forniti",
+  "debts": [
+    {
+      "id": "DEB-01",
+      "creditor": "Banca demo A",
+      "outstanding": 300000,
+      "rate": 0.045,
+      "maturity": "2028-06-30",
+      "status": "DICHIARATO",
+      "reason": null,
+      "source": {"ref": "Piano di ammortamento demo (dato sintetico)", "date": "2026-02-20", "examined": false}
+    },
+    {
+      "id": "DEB-02",
+      "creditor": "Banca demo B",
+      "outstanding": 150000,
+      "rate": null,
+      "maturity": "2026-12-31",
+      "status": "MANCANTE",
+      "reason": "Tasso non fornito dall'utente",
+      "source": null
+    }
+  ],
+  "covenants": [
+    {
+      "id": "COV-01",
+      "description": "Covenant finanziario su DSCR citato dall'utente",
+      "contract_limit": null,
+      "status": "DA_CONFERMARE",
+      "reason": "Contratto non fornito, limite non noto",
+      "source": null
+    }
+  ],
+  "reconciliations": [
+    {
+      "id": "REC-01",
+      "check": "EBITDA = risultato operativo + ammortamenti + svalutazioni",
+      "status": "DICHIARATO",
+      "note": "Ammortamenti da nota integrativa dichiarata dall'utente; non esaminata",
+      "source": {"ref": "Prospetto utente demo (dato sintetico)", "date": "2026-02-20", "examined": false}
+    }
+  ],
+  "indicators": [
+    {
+      "id": "IND-01",
+      "name": "DSCR",
+      "kind": "ratio",
+      "period": "2025",
+      "unit": "rapporto",
+      "formula": "CFADS / servizio del debito del periodo",
+      "inputs": {"numerator": 180000, "denominator": 150000},
+      "inputs_labels": {
+        "numerator": "CFADS dichiarato dall'utente (definizione: flusso operativo dopo imposte e investimenti)",
+        "denominator": "servizio del debito (quota capitale + interessi)"
+      },
+      "value": 1.2,
+      "status": "DICHIARATO",
+      "reason": null,
+      "source": {"ref": "Prospetto utente demo (dato sintetico)", "date": "2026-02-20", "examined": false}
+    },
+    {
+      "id": "IND-02",
+      "name": "copertura interessi",
+      "kind": "ratio",
+      "period": "2025",
+      "unit": "rapporto",
+      "formula": "risultato operativo (EBIT) / oneri finanziari",
+      "inputs": {"numerator": 90000, "denominator": 30000},
+      "inputs_labels": {
+        "numerator": "risultato operativo (EBIT)",
+        "denominator": "oneri finanziari"
+      },
+      "value": 3.0,
+      "status": "VERIFICATO",
+      "reason": null,
+      "source": {"ref": "Bilancio 2025 demo (dato sintetico)", "date": "2026-02-20", "examined": true}
+    },
+    {
+      "id": "IND-03",
+      "name": "EBITDA",
+      "kind": "amount",
+      "period": "2025",
+      "unit": "EUR",
+      "formula": "risultato operativo + ammortamenti + svalutazioni",
+      "inputs": null,
+      "inputs_labels": null,
+      "value": 210000,
+      "status": "DICHIARATO",
+      "reason": null,
+      "reconciliation_id": "REC-01",
+      "source": {"ref": "Prospetto utente demo (dato sintetico)", "date": "2026-02-20", "examined": false}
+    },
+    {
+      "id": "IND-04",
+      "name": "leva finanziaria",
+      "kind": "ratio",
+      "period": "2025",
+      "unit": "rapporto",
+      "formula": "debito finanziario netto / EBITDA",
+      "inputs": {"numerator": null, "denominator": 210000},
+      "inputs_labels": {
+        "numerator": "debito finanziario netto (liquidità non fornita)",
+        "denominator": "EBITDA (REC-01)"
+      },
+      "value": null,
+      "status": "MANCANTE",
+      "reason": "Liquidità non fornita: debito netto non determinabile",
+      "reconciliation_id": "REC-01",
+      "source": null
+    }
+  ],
+  "gaps": [
+    {
+      "id": "GAP-01",
+      "item": "DEB-02 scade il 2026-12-31: rifinanziamento da verificare",
+      "closing_data": "Tasso e piano di rimborso di DEB-02",
+      "status": "DA_CONFERMARE"
+    }
+  ]
+}
