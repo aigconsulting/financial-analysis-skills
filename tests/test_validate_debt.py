@@ -57,8 +57,8 @@ class ValidateDebt(unittest.TestCase):
         self.bad(a, "diverso dal valore ricalcolato")
 
     def test_dscr_numerator_must_be_cfads(self):
-        a = sample(); ind(a, "IND-01")["inputs_labels"]["numerator"] = "EBITDA"
-        self.bad(a, "CFADS (non EBITDA)")
+        a = sample(); ind(a, "IND-01")["numerator_basis"] = "EBIT"
+        self.bad(a, "numerator_basis CFADS")
 
     def test_ebitda_needs_reconciliation(self):
         a = sample(); ind(a, "IND-03")["reconciliation_id"] = None
@@ -140,6 +140,149 @@ class ValidateDebt(unittest.TestCase):
         self.bad(a, "id duplicato")
         a = sample(); a["context"]["currency"] = ""
         self.bad(a, "context.currency")
+
+    # --- correzioni dopo la prova con agente (eval-results.md) ---
+    def complete(self):
+        """Scheda COMPLETO ammessa: perimetro noto, debiti VERIFICATO, nessun covenant né lacuna aperta."""
+        a = sample()
+        a["outcome"] = "COMPLETO"; a.pop("outcome_reason")
+        d = a["debts"][0]
+        d["status"] = "VERIFICATO"; d["source"]["examined"] = True
+        a["debts"] = [d]
+        a["covenants"] = []
+        a["gaps"] = []
+        a["reconciliations"][0]["status"] = "VERIFICATO"; a["reconciliations"][0]["source"]["examined"] = True
+        a["indicators"] = [i for i in a["indicators"] if i["id"] != "IND-04"]
+        return a
+
+    def test_complete_base_is_valid(self):
+        self.assertEqual(validate(self.complete()), [])
+
+    def test_false_positive_ebitda_word_in_label(self):
+        # il DSCR dice nell'etichetta che il CFADS non è ricavabile dall'EBITDA: nessun errore
+        a = sample(); i = ind(a, "IND-01")
+        i["inputs_labels"]["numerator"] = "CFADS dichiarato (non ricavabile dall'EBITDA)"
+        i.pop("reconciliation_id", None)
+        self.assertEqual(validate(a), [])
+        i["inputs_labels"]["denominator"] = "servizio del debito, non EBITDA"
+        self.assertEqual(validate(a), [])
+
+    def test_true_case_ebitda_as_dscr_numerator_rejected(self):
+        a = sample(); ind(a, "IND-01")["numerator_basis"] = "EBITDA"
+        self.bad(a, "numerator_basis CFADS")
+
+    def test_true_case_ebitda_basis_without_reconciliation_rejected(self):
+        a = sample(); i = ind(a, "IND-02"); i["numerator_basis"] = "EBITDA"; i["status"] = "DICHIARATO"
+        i["source"]["examined"] = False
+        self.bad(a, "EBITDA solo con reconciliation_id")
+        i["reconciliation_id"] = "REC-01"
+        self.assertEqual(validate(a), [])
+        a = sample(); ind(a, "IND-04")["reconciliation_id"] = None
+        self.bad(a, "EBITDA solo con reconciliation_id")
+
+    def test_basis_required_and_in_vocabulary(self):
+        a = sample(); del ind(a, "IND-01")["numerator_basis"]
+        self.bad(a, "numerator_basis: tipo strutturato")
+        a = sample(); ind(a, "IND-01")["denominator_basis"] = "boh"
+        self.bad(a, "denominator_basis: tipo strutturato")
+
+    def test_ebitda_declared_with_missing_reconciliation_record(self):
+        a = sample(); r = a["reconciliations"][0]
+        r["status"] = "MANCANTE"; r["source"] = None; r["note"] = "Voci non fornite"
+        self.assertEqual(validate(a), [])
+        ind(a, "IND-03")["reconciliation_id"] = "REC-09"
+        self.bad(a, "EBITDA solo con reconciliation_id")
+
+    def test_declared_value_allowed_never_in_value(self):
+        a = sample(); i = ind(a, "IND-01")
+        i["inputs"] = {"numerator": None, "denominator": None}; i["value"] = None
+        i["status"] = "MANCANTE"; i["reason"] = "CFADS e servizio del debito non forniti"; i["source"] = None
+        i["declared_value"] = {"value": 1.35, "status": "DICHIARATO",
+                               "source": {"ref": "Messaggio utente del 2026-12-10 (da commercialista)", "date": "2026-12-10", "examined": False}}
+        self.assertEqual(validate(a), [])
+        i["value"] = 1.35
+        self.bad(a, "il valore deve essere null")
+
+    def test_declared_value_not_verified_and_needs_ref(self):
+        a = sample(); i = ind(a, "IND-01")
+        i["declared_value"] = {"value": 1.35, "status": "VERIFICATO", "source": {"ref": "x", "date": "2026-12-10", "examined": False}}
+        self.bad(a, "solo DICHIARATO")
+        i["declared_value"] = {"value": 1.35, "status": "DICHIARATO", "source": None}
+        self.bad(a, "riferimento (messaggio/data) richiesto")
+        i["declared_value"] = {"value": 1.35, "status": "DICHIARATO", "source": {"ref": "x", "date": "2026-12-10", "examined": True}}
+        self.bad(a, "deve essere false")
+        i["declared_value"] = {"value": "1,35", "status": "DICHIARATO", "source": {"ref": "x"}}
+        self.bad(a, "declared_value")
+
+    def test_debt_currency_required(self):
+        a = sample(); del a["debts"][0]["currency"]
+        self.bad(a, "currency: richiesta")
+
+    def test_debt_other_currency_recorded_not_summed(self):
+        a = sample(); d = a["debts"][0]
+        d["currency"] = "USD"; d["reason"] = "Valuta diversa dal contesto EUR: nessun cambio fornito, non sommato né confrontato"
+        self.assertEqual(validate(a), [])
+        d["reason"] = None
+        self.bad(a, "valuta diversa dal contesto")
+
+    def test_complete_rejected_with_foreign_currency(self):
+        a = self.complete(); a["debts"][0]["currency"] = "USD"; a["debts"][0]["reason"] = "cambio non fornito"
+        self.bad(a, "valuta non omogenea")
+
+    def test_indicative_amount_allowed_as_declared_or_hypothesis(self):
+        a = sample(); d = a["debts"][1]
+        d["outstanding"] = 250000; d["indicative"] = ["outstanding"]; d["status"] = "DICHIARATO"
+        d["reason"] = "Importo 'circa' dato a voce, tasso non fornito"
+        d["source"] = {"ref": "Messaggio utente del 2026-12-10", "date": "2026-12-10", "examined": False}
+        self.assertEqual(validate(a), [])
+        d["status"] = "IPOTESI"; d["source"] = None
+        self.assertEqual(validate(a), [])
+
+    def test_indicative_amount_still_rejected_when_verified_or_null(self):
+        a = sample(); d = a["debts"][1]
+        d["outstanding"] = 250000; d["indicative"] = ["outstanding"]; d["status"] = "VERIFICATO"
+        d["source"] = {"ref": "x", "date": "2026-12-10", "examined": True}
+        self.bad(a, "valore indicativo registrabile solo con stato")
+        d["status"] = "DICHIARATO"; d["outstanding"] = None; d["source"] = {"ref": "x"}
+        self.bad(a, "indicative: elenco di campi valorizzati")
+        d["indicative"] = []
+        self.bad(a, "indicative: elenco di campi valorizzati")
+
+    def test_indicative_does_not_relax_missing_without_flag(self):
+        a = sample(); d = a["debts"][1]
+        d["status"] = "DICHIARATO"; d["source"] = {"ref": "x"}
+        self.bad(a, "stati ammessi: MANCANTE")
+
+    def test_complete_rejected_with_indicative_amount(self):
+        a = self.complete(); d = a["debts"][0]; d["indicative"] = ["outstanding"]; d["status"] = "DICHIARATO"
+        self.bad(a, "importi indicativi")
+
+    def test_complete_rejected_with_pending_covenant(self):
+        a = self.complete(); a["covenants"] = sample()["covenants"]
+        self.bad(a, "covenant non confermato")
+        c = a["covenants"][0]; c["status"] = "DICHIARATO"; c["source"] = {"ref": "Contratto riferito dall'utente"}
+        self.bad(a, "limite contrattuale richiesto")
+        c["contract_limit"] = 1.1; c["reason"] = None
+        self.assertEqual(validate(a), [])
+
+    def test_complete_rejected_with_unexamined_or_missing_schedule(self):
+        a = self.complete(); a["debts"][0]["status"] = "DICHIARATO"; a["debts"][0]["source"]["examined"] = False
+        self.bad(a, "scadenziario esaminato")
+        a = self.complete(); a["debts"] = []
+        self.bad(a, "nessun debito registrato")
+        a = self.complete(); a["debts"] = sample()["debts"]
+        self.bad(a, "scadenziario esaminato")
+
+    def test_complete_rejected_with_open_gap_or_reconciliation(self):
+        a = self.complete(); a["gaps"] = [{"id": "GAP-01", "item": "covenant da confermare", "closing_data": "contratto", "status": "DA_CONFERMARE"}]
+        self.bad(a, "lacune aperte")
+        a = self.complete(); a["reconciliations"][0]["status"] = "MANCANTE"; a["reconciliations"][0]["source"] = None
+        self.bad(a, "riconciliazione non confermata")
+
+    def test_cli_runs_from_repo_root(self):
+        r = subprocess.run([sys.executable, "scripts/validate_debt.py", str(EXAMPLE.relative_to(ROOT))],
+                           capture_output=True, text=True, cwd=ROOT)
+        self.assertEqual(r.returncode, 0, r.stdout)
 
 
 if __name__ == "__main__":

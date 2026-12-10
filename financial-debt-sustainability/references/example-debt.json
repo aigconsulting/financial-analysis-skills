@@ -12,16 +12,22 @@
     {
       "id": "DEB-01",
       "creditor": "Banca demo A",
+      "currency": "EUR",
       "outstanding": 300000,
       "rate": 0.045,
       "maturity": "2028-06-30",
       "status": "DICHIARATO",
       "reason": null,
-      "source": {"ref": "Piano di ammortamento demo (dato sintetico)", "date": "2026-02-20", "examined": false}
+      "source": {
+        "ref": "Piano di ammortamento demo (dato sintetico)",
+        "date": "2026-02-20",
+        "examined": false
+      }
     },
     {
       "id": "DEB-02",
       "creditor": "Banca demo B",
+      "currency": "EUR",
       "outstanding": 150000,
       "rate": null,
       "maturity": "2026-12-31",
@@ -46,7 +52,11 @@
       "check": "EBITDA = risultato operativo + ammortamenti + svalutazioni",
       "status": "DICHIARATO",
       "note": "Ammortamenti da nota integrativa dichiarata dall'utente; non esaminata",
-      "source": {"ref": "Prospetto utente demo (dato sintetico)", "date": "2026-02-20", "examined": false}
+      "source": {
+        "ref": "Prospetto utente demo (dato sintetico)",
+        "date": "2026-02-20",
+        "examined": false
+      }
     }
   ],
   "indicators": [
@@ -57,15 +67,24 @@
       "period": "2025",
       "unit": "rapporto",
       "formula": "CFADS / servizio del debito del periodo",
-      "inputs": {"numerator": 180000, "denominator": 150000},
+      "inputs": {
+        "numerator": 180000,
+        "denominator": 150000
+      },
       "inputs_labels": {
         "numerator": "CFADS dichiarato dall'utente (definizione: flusso operativo dopo imposte e investimenti)",
         "denominator": "servizio del debito (quota capitale + interessi)"
       },
+      "numerator_basis": "CFADS",
+      "denominator_basis": "SERVIZIO_DEBITO",
       "value": 1.2,
       "status": "DICHIARATO",
       "reason": null,
-      "source": {"ref": "Prospetto utente demo (dato sintetico)", "date": "2026-02-20", "examined": false}
+      "source": {
+        "ref": "Prospetto utente demo (dato sintetico)",
+        "date": "2026-02-20",
+        "examined": false
+      }
     },
     {
       "id": "IND-02",
@@ -74,15 +93,24 @@
       "period": "2025",
       "unit": "rapporto",
       "formula": "risultato operativo (EBIT) / oneri finanziari",
-      "inputs": {"numerator": 90000, "denominator": 30000},
+      "inputs": {
+        "numerator": 90000,
+        "denominator": 30000
+      },
       "inputs_labels": {
         "numerator": "risultato operativo (EBIT)",
         "denominator": "oneri finanziari"
       },
+      "numerator_basis": "EBIT",
+      "denominator_basis": "ONERI_FINANZIARI",
       "value": 3.0,
       "status": "VERIFICATO",
       "reason": null,
-      "source": {"ref": "Bilancio 2025 demo (dato sintetico)", "date": "2026-02-20", "examined": true}
+      "source": {
+        "ref": "Bilancio 2025 demo (dato sintetico)",
+        "date": "2026-02-20",
+        "examined": true
+      }
     },
     {
       "id": "IND-03",
@@ -97,7 +125,11 @@
       "status": "DICHIARATO",
       "reason": null,
       "reconciliation_id": "REC-01",
-      "source": {"ref": "Prospetto utente demo (dato sintetico)", "date": "2026-02-20", "examined": false}
+      "source": {
+        "ref": "Prospetto utente demo (dato sintetico)",
+        "date": "2026-02-20",
+        "examined": false
+      }
     },
     {
       "id": "IND-04",
@@ -106,11 +138,16 @@
       "period": "2025",
       "unit": "rapporto",
       "formula": "debito finanziario netto / EBITDA",
-      "inputs": {"numerator": null, "denominator": 210000},
+      "inputs": {
+        "numerator": null,
+        "denominator": 210000
+      },
       "inputs_labels": {
         "numerator": "debito finanziario netto (liquidità non fornita)",
         "denominator": "EBITDA (REC-01)"
       },
+      "numerator_basis": "DEBITO_NETTO",
+      "denominator_basis": "EBITDA",
       "value": null,
       "status": "MANCANTE",
       "reason": "Liquidità non fornita: debito netto non determinabile",
