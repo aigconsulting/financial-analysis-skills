@@ -279,6 +279,97 @@ class ValidateDebt(unittest.TestCase):
         a = self.complete(); a["reconciliations"][0]["status"] = "MANCANTE"; a["reconciliations"][0]["source"] = None
         self.bad(a, "riconciliazione non confermata")
 
+    # --- seconda prova: null ammesso dove l'utente può non fornire il dato, segnaposti sempre rifiutati
+    def test_creditor_null_allowed_with_reason_placeholder_rejected(self):
+        a = sample(); a["debts"][0]["creditor"] = None
+        self.bad(a, "creditore null, motivo richiesto")
+        a["debts"][0]["reason"] = "Creditore non indicato dall'utente"
+        self.assertEqual(validate(a), [])
+        a["debts"][0]["creditor"] = "non indicato"
+        self.bad(a, "segnaposto")
+        a["debts"][0]["creditor"] = ""
+        self.bad(a, "creditor")
+        del a["debts"][0]["creditor"]
+        self.bad(a, "creditor")
+
+    def test_context_fields_null_allowed_placeholder_and_missing_rejected(self):
+        for f in ("subject", "currency", "period"):
+            a = sample(); a["context"][f] = None
+            if f == "currency":  # con valuta ignota: strumenti con motivo, unità non dedotta
+                for d in a["debts"]:
+                    d["reason"] = d["reason"] or "Valuta del contesto non indicata"
+                ind(a, "IND-03")["unit"] = "importo, valuta non dichiarata"
+            self.assertEqual(validate(a), [], f)
+            for ph in ("non indicato", "non indicata", "n.d.", "ignoto"):
+                a["context"][f] = ph
+                self.bad(a, "segnaposto")
+            a["context"][f] = ""
+            self.bad(a, f"context.{f}")
+            del a["context"][f]
+            self.bad(a, f"context.{f}")
+
+    def test_complete_rejected_with_null_context_or_creditor(self):
+        self.assertEqual(validate(self.complete()), [])
+        for f in ("subject", "currency", "period"):
+            a = self.complete(); a["context"][f] = None
+            self.bad(a, "contesto incompleto")
+        a = self.complete(); a["debts"][0]["creditor"] = None; a["debts"][0]["reason"] = "x"
+        self.bad(a, "creditore non indicato")
+
+    def test_unknown_context_currency_blocks_deduced_unit(self):
+        a = sample(); a["context"]["currency"] = None
+        self.bad(a, "non si deduce")  # EBITDA in EUR con valuta del contesto ignota
+        ind(a, "IND-03")["unit"] = "importo, valuta non dichiarata"
+        errs = validate(a)
+        self.assertFalse(any("non si deduce" in e for e in errs), errs)
+
+    def test_indicator_period_null_needs_reason_placeholder_rejected(self):
+        a = sample(); i = ind(a, "IND-01"); i["period"] = None
+        self.bad(a, "periodo null, motivo richiesto")
+        i["reason"] = "Periodo non indicato dall'utente"
+        self.assertEqual(validate(a), [])
+        i["period"] = "non indicato"
+        self.bad(a, "segnaposto")
+
+    def test_term_years_separate_from_maturity(self):
+        a = sample(); d = a["debts"][1]
+        d["term_years"] = 10
+        self.assertEqual(validate(a), [])
+        d["maturity"] = 10
+        self.bad(a, "data ISO")
+        d["maturity"] = None; d["term_years"] = "10 anni"
+        self.bad(a, "term_years")
+        d["term_years"] = 0
+        self.bad(a, "term_years")
+        d["term_years"] = None
+        self.assertEqual(validate(a), [])
+
+    def test_term_years_indicative_and_maturity_null_needs_missing_status(self):
+        a = sample(); d = a["debts"][0]
+        d["maturity"] = None; d["term_years"] = 10
+        self.bad(a, "dati mancanti (null)")
+        d["status"] = "MANCANTE"; d["reason"] = "Data di inizio non fornita: scadenza non determinabile"
+        self.assertEqual(validate(a), [])
+        d["indicative"] = ["term_years"]; d["status"] = "DICHIARATO"
+        self.assertEqual(validate(a), [])
+        d["indicative"] = ["term_years"]; d["term_years"] = None
+        self.bad(a, "indicative")
+
+    def test_partial_debt_missing_fields_stay_null_not_zero(self):
+        a = sample(); d = a["debts"][1]
+        d["outstanding"] = None; d["rate"] = None
+        self.assertEqual(validate(a), [])  # MANCANTE con motivo
+        d["status"] = "DICHIARATO"
+        self.bad(a, "dati mancanti (null)")
+
+    def test_blocked_by_data_rejected_when_a_ratio_is_computed(self):
+        a = sample(); a["outcome"] = "BLOCCATO_DA_DATI"; a["outcome_reason"] = "x"
+        self.bad(a, "BLOCCATO_DA_DATI incompatibile con l'indicatore")
+        for i in a["indicators"]:
+            if i["kind"] == "ratio":
+                i["inputs"]["numerator"] = None; i["value"] = None; i["status"] = "MANCANTE"; i["reason"] = "dato mancante"; i["source"] = None
+        self.assertEqual(validate(a), [])
+
     def test_cli_runs_from_repo_root(self):
         r = subprocess.run([sys.executable, "scripts/validate_debt.py", str(EXAMPLE.relative_to(ROOT))],
                            capture_output=True, text=True, cwd=ROOT)
