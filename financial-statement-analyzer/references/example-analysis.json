@@ -1,0 +1,141 @@
+{
+  "context": {
+    "subject": "Azienda demo SRL (dato sintetico)",
+    "currency": "EUR",
+    "period": "esercizio 2025",
+    "perimeter": "bilancio d'esercizio individuale",
+    "as_of": "2026-03-01"
+  },
+  "outcome": "PARZIALE",
+  "outcome_reason": "DSCR non calcolabile: servizio del debito non fornito",
+  "reconciliations": [
+    {
+      "id": "REC-01",
+      "check": "attivo = passivo + patrimonio netto",
+      "assets": 1000000,
+      "liabilities": 620000,
+      "equity": 380000,
+      "status": "VERIFICATO",
+      "note": null
+    },
+    {
+      "id": "REC-02",
+      "check": "EBITDA = risultato operativo + ammortamenti + svalutazioni",
+      "assets": null,
+      "liabilities": null,
+      "equity": null,
+      "status": "DICHIARATO",
+      "note": "Ammortamenti da nota integrativa dichiarata dall'utente; non esaminata"
+    }
+  ],
+  "indicators": [
+    {
+      "id": "IND-01",
+      "name": "ROE",
+      "kind": "ratio",
+      "period": "2025",
+      "unit": "rapporto",
+      "formula": "utile netto / patrimonio netto medio",
+      "inputs": {
+        "numerator": 45600,
+        "denominator": 380000
+      },
+      "inputs_labels": {
+        "numerator": "utile netto",
+        "denominator": "patrimonio netto medio"
+      },
+      "value": 0.12,
+      "status": "VERIFICATO",
+      "reason": null,
+      "source": {
+        "ref": "Bilancio 2025 demo (dato sintetico)",
+        "date": "2026-02-20"
+      }
+    },
+    {
+      "id": "IND-02",
+      "name": "current ratio",
+      "kind": "ratio",
+      "period": "2025",
+      "unit": "rapporto",
+      "formula": "attivo corrente / passivo corrente",
+      "inputs": {
+        "numerator": 540000,
+        "denominator": 300000
+      },
+      "inputs_labels": {
+        "numerator": "attivo corrente",
+        "denominator": "passivo corrente"
+      },
+      "value": 1.8,
+      "status": "VERIFICATO",
+      "reason": null,
+      "source": {
+        "ref": "Bilancio 2025 demo (dato sintetico)",
+        "date": "2026-02-20"
+      }
+    },
+    {
+      "id": "IND-03",
+      "name": "DSO",
+      "kind": "days",
+      "period": "2025",
+      "unit": "giorni",
+      "formula": "crediti commerciali medi / ricavi a credito x giorni",
+      "inputs": {
+        "balance": 150000,
+        "turnover": 1000000,
+        "period_days": 365
+      },
+      "inputs_labels": {
+        "balance": "crediti commerciali medi",
+        "turnover": "ricavi a credito"
+      },
+      "value": 54.75,
+      "status": "VERIFICATO",
+      "reason": null,
+      "source": {
+        "ref": "Bilancio 2025 demo (dato sintetico)",
+        "date": "2026-02-20"
+      }
+    },
+    {
+      "id": "IND-04",
+      "name": "EBITDA",
+      "kind": "amount",
+      "period": "2025",
+      "unit": "EUR",
+      "formula": "risultato operativo + ammortamenti + svalutazioni",
+      "inputs": null,
+      "inputs_labels": null,
+      "value": 210000,
+      "status": "DICHIARATO",
+      "reason": null,
+      "reconciliation_id": "REC-02",
+      "source": {
+        "ref": "Prospetto utente demo (dato sintetico)",
+        "date": "2026-02-20"
+      }
+    },
+    {
+      "id": "IND-05",
+      "name": "DSCR",
+      "kind": "ratio",
+      "period": "2025",
+      "unit": "rapporto",
+      "formula": "CFADS / servizio del debito",
+      "inputs": {
+        "numerator": null,
+        "denominator": null
+      },
+      "inputs_labels": {
+        "numerator": "CFADS (non fornito)",
+        "denominator": "servizio del debito"
+      },
+      "value": null,
+      "status": "MANCANTE",
+      "reason": "CFADS e servizio del debito non forniti; il CFADS non si ricava dall'EBITDA",
+      "source": null
+    }
+  ]
+}
