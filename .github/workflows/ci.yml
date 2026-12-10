@@ -13,6 +13,8 @@ jobs:
       - run: python3 -m unittest discover -s tests -v
       - name: Validazione dell'analisi di esempio
         run: python3 scripts/validate_analysis.py financial-statement-analyzer/references/example-analysis.json
+      - name: Validazione del debito di esempio
+        run: python3 scripts/validate_debt.py financial-debt-sustainability/references/example-debt.json
       - name: Vocabolario di stati (skills-core, commit fissato)
         uses: actions/checkout@v4
         with:
