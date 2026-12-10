@@ -5,7 +5,10 @@ Controlla forma, ricalcolabilità e tracciabilità; non valuta la bontà dell'an
 Regole: dato mancante = null (mai 0 né segnaposto), indici ricalcolati con scripts/indicators.py,
 denominatore non positivo = non calcolabile, VERIFICATO solo con fonte esaminata e datata,
 DICHIARATO con riferimento alla fonte, DSCR con CFADS (mai EBITDA), EBITDA con riconciliazione,
-COMPLETO incompatibile con perimetro ignoto, nessuna soglia, rating o giudizio creditizio.
+COMPLETO solo con perimetro noto, scadenziario esaminato (tutti i debiti VERIFICATO, in valuta del contesto,
+senza importi indicativi), covenant confermati, nessuna lacuna aperta; nessuna soglia, rating o giudizio creditizio.
+Il tipo di numeratore/denominatore è un campo strutturato (numerator_basis, denominator_basis), non il testo dell'etichetta.
+Un valore dichiarato non calcolato sta in declared_value (stato DICHIARATO), mai in value.
 """
 import json
 import math
@@ -39,6 +42,12 @@ FORBIDDEN_PHRASES = ("sostenibile garantito",)
 PLACEHOLDERS = {"", "n.d.", "nd", "n/a", "na", "tbd", "todo", "??", "?", "xxx", "da definire",
                 "da inserire", "-", "--", "placeholder", "null", "none", "tba"}
 KINDS = ("ratio", "amount")
+BASES = ("CFADS", "EBITDA", "EBIT", "ONERI_FINANZIARI", "SERVIZIO_DEBITO", "DEBITO_LORDO", "DEBITO_NETTO", "ALTRO")
+BASES_LIST = ", ".join(BASES)
+INDICATIVE_FIELDS = ("outstanding", "rate", "maturity")
+INDICATIVE_STATUSES = ("DICHIARATO", "IPOTESI", "DA_CONFERMARE")
+COVENANT_OK = ("VERIFICATO", "DICHIARATO", "NON_APPLICABILE")
+OPEN_GAP = ("MANCANTE", "DA_CONFERMARE", "NON_VERIFICABILE", "CONFLITTO_FONTI")
 ID_RE = re.compile(r"^[A-Z]{2,5}-\d{2,}$")
 UNKNOWN_PERIMETER = {"ignoto", "non noto", "non indicato", "sconosciuto", "unknown", "da confermare"}
 TOL = 1e-6
@@ -105,8 +114,19 @@ def _record(rec, kind, tag, nullable, errors):
         elif _num(v) and v < 0 and k != "contract_limit":
             errors.append(f"{tag}.{k}: valore negativo non ammesso")
     has_null = any(rec.get(k) is None for k in nullable)
+    ind_fields = rec.get("indicative")
+    allowed_null = NO_DATA
+    if ind_fields is not None:
+        if (not isinstance(ind_fields, list) or not ind_fields
+                or any(f not in nullable for f in ind_fields)
+                or any(rec.get(f) is None for f in ind_fields if f in nullable)):
+            errors.append(f"{tag}.indicative: elenco di campi valorizzati tra {', '.join(nullable)} (importo dato a voce, es. 'circa')")
+        elif status not in INDICATIVE_STATUSES:
+            errors.append(f"{tag}: valore indicativo registrabile solo con stato {', '.join(INDICATIVE_STATUSES)} (non {status}), mai come calcolo")
+        else:
+            allowed_null = NO_DATA + INDICATIVE_STATUSES
     if has_null:
-        if status not in NO_DATA:
+        if status not in allowed_null:
             errors.append(f"{tag}: dati mancanti (null), stati ammessi: {NO_DATA_LIST} (non {status}); campo mancante non è 0")
         if not _text(rec.get("reason")):
             errors.append(f"{tag}.reason: motivo richiesto con dati mancanti")
@@ -174,6 +194,12 @@ def validate(doc):
             if not _text(d.get("creditor")):
                 errors.append(f"{d['id']}.creditor: richiesto")
             _record(d, "debt", d["id"], ("outstanding", "rate", "maturity"), errors)
+            cur = d.get("currency")
+            if "currency" not in d or (cur is not None and not _text(cur)):
+                errors.append(f"{d['id']}.currency: richiesta (valuta dello strumento) oppure null se non indicata")
+            elif cur is None or cur.strip().upper() != str(ctx.get("currency") or "").strip().upper():
+                if not _text(d.get("reason")):
+                    errors.append(f"{d['id']}.reason: valuta diversa dal contesto o ignota, motivo richiesto (non omogenea: nessuna somma né confronto senza cambio documentato)")
 
     covs = _list(doc, "covenants", errors)
     _ids(covs, "covenants", "COV", errors)
@@ -195,6 +221,28 @@ def validate(doc):
     for g in _list(doc, "gaps", errors):
         if isinstance(g, dict) and g.get("status") not in STATUSES:
             errors.append(f"gaps.{g.get('id')}.status: fuori dal vocabolario; stati ammessi: {STATUS_LIST}")
+
+    if outcome == "COMPLETO":
+        cur_ctx = str(ctx.get("currency") or "").strip().upper()
+        dd = [d for d in debts if isinstance(d, dict)]
+        if not dd:
+            errors.append("outcome: COMPLETO richiede uno scadenziario esaminato (nessun debito registrato)")
+        for d in dd:
+            if d.get("status") != "VERIFICATO":
+                errors.append(f"outcome: COMPLETO richiede scadenziario esaminato, {d.get('id')} è {d.get('status')} (serve VERIFICATO con fonte esaminata)")
+            if d.get("indicative"):
+                errors.append(f"outcome: COMPLETO incompatibile con importi indicativi ({d.get('id')})")
+            if str(d.get("currency") or "").strip().upper() != cur_ctx:
+                errors.append(f"outcome: COMPLETO incompatibile con valuta non omogenea o ignota ({d.get('id')})")
+        for c in covs:
+            if isinstance(c, dict) and (c.get("status") not in COVENANT_OK or (c.get("status") != "NON_APPLICABILE" and c.get("contract_limit") is None)):
+                errors.append(f"outcome: COMPLETO incompatibile con covenant non confermato ({c.get('id')}: {c.get('status')}, limite contrattuale richiesto)")
+        for g in doc.get("gaps") or []:
+            if isinstance(g, dict) and g.get("status") in OPEN_GAP:
+                errors.append(f"outcome: COMPLETO incompatibile con lacune aperte ({g.get('id')}: {g.get('status')})")
+        for rc in recon.values():
+            if rc.get("status") in OPEN_GAP:
+                errors.append(f"outcome: COMPLETO incompatibile con riconciliazione non confermata ({rc.get('id')}: {rc.get('status')})")
 
     inds = _list(doc, "indicators", errors, required=True)
     byid = _ids(inds, "indicators", "IND", errors)
@@ -240,6 +288,8 @@ def validate(doc):
             for k in ("numerator", "denominator"):
                 if not _text(labels.get(k)):
                     errors.append(f"{tag}.inputs_labels.{k}: etichetta esplicita richiesta (definizione di numeratore e denominatore)")
+                if ind.get(f"{k}_basis") not in BASES:
+                    errors.append(f"{tag}.{k}_basis: tipo strutturato richiesto, uno tra {BASES_LIST}")
         elif kind == "amount":
             if inp is not None:
                 errors.append(f"{tag}.inputs: per kind=amount deve essere null")
@@ -250,18 +300,30 @@ def validate(doc):
                 errors.append(f"{tag}: valore presente ma stato {status}")
 
         name = re.sub(r"\s+", " ", str(ind.get("name", "")).strip().upper())
-        labels = ind.get("inputs_labels") if isinstance(ind.get("inputs_labels"), dict) else {}
-        num_lab = str(labels.get("numerator") or "").upper()
-        den_lab = str(labels.get("denominator") or "").upper()
-        if name == "DSCR":
-            if "CFADS" not in num_lab or "EBITDA" in num_lab:
-                errors.append(f"{tag}: il numeratore del DSCR deve essere dichiarato come CFADS (non EBITDA)")
-        if name in ("EBITDA",) or "EBITDA" in den_lab or "EBITDA" in num_lab:
+        nb, db = ind.get("numerator_basis"), ind.get("denominator_basis")
+        if name == "DSCR" and kind == "ratio" and nb != "CFADS":
+            errors.append(f"{tag}: il numeratore del DSCR deve avere numerator_basis CFADS (non EBITDA né altro); il CFADS non si ricava dall'EBITDA")
+        if name == "EBITDA" or ind.get("basis") == "EBITDA" or "EBITDA" in (nb, db):
             rid = ind.get("reconciliation_id")
             if rid not in recon:
-                errors.append(f"{tag}: EBITDA solo con reconciliation_id che rimanda a una riconciliazione esplicita")
+                errors.append(f"{tag}: EBITDA solo con reconciliation_id che rimanda a una riconciliazione esplicita (anche con stato MANCANTE)")
             elif status == "VERIFICATO" and recon[rid].get("status") != "VERIFICATO":
                 errors.append(f"{tag}: VERIFICATO ma riconciliazione {rid} non VERIFICATO")
+
+        dv = ind.get("declared_value")
+        if dv is not None:
+            if not isinstance(dv, dict) or not _num(dv.get("value")):
+                errors.append(f"{tag}.declared_value: oggetto con value numerico, status DICHIARATO e source.ref (valore dichiarato, non calcolato)")
+            else:
+                if dv.get("status") != "DICHIARATO":
+                    errors.append(f"{tag}.declared_value.status: solo DICHIARATO (un valore dichiarato non è mai VERIFICATO né calcolato)")
+                dsrc = dv.get("source")
+                if not (isinstance(dsrc, dict) and _text(dsrc.get("ref"))):
+                    errors.append(f"{tag}.declared_value.source: riferimento (messaggio/data) richiesto")
+                elif dsrc.get("date") is not None and not _iso(dsrc.get("date")):
+                    errors.append(f"{tag}.declared_value.source.date: data ISO oppure null")
+                if dsrc is not None and isinstance(dsrc, dict) and dsrc.get("examined") is True:
+                    errors.append(f"{tag}.declared_value.source.examined: deve essere false (dichiarazione non esaminata)")
     return errors
 
 
