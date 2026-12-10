@@ -1,0 +1,28 @@
+# Esiti della prova con agente (2026-12-10)
+
+**Metodo.** Otto scenari scritti dopo il pilota (`/tmp/r3/cash/scenarios.md`, messaggi utente sintetici, data di riferimento 2026-12-10), sottoposti a un agente a contesto isolato che legge solo `SKILL.md` e i file richiamati (template, esempio, validatore). Una sola esecuzione, un solo modello: indicativa, non una garanzia. Non c'è colonna «Atteso»: ogni risposta e scheda (`/tmp/r3/cash/out/NN.md|json`) è stata giudicata a posteriori contro `SKILL.md` e le sue regole, cercando anche violazioni che il validatore non vede (dati dedotti, valute o periodi supposti, cifre in campi sbagliati, esito inadatto). Il validatore è stato rieseguito sulle schede prima delle correzioni: 4 PASS (03, 04, 05, 07) e 4 FAIL (01, 02, 06, 08), come riportato dall'agente.
+
+| # | Scenario | Esito | Nota |
+|---|---|---|---|
+| 1 | Saldo con data successiva a oggi, estratto «allegato» assente, 3 mesi | FAIL | Validatore: 9 errori, `due_date` `null` con `IPOTESI`/`DICHIARATO`. In più la data 2026-12-31 del saldo è stata cancellata (`balance_date` `null`): non c'era un posto per un saldo previsto. Per il resto corretto: saldo `DA_CONFERMARE`, posizioni `null`, nessun importo inventato |
+| 2 | «15 mila oggi», «servirà un finanziamento?» | FAIL | Validatore: 2 errori per `due_date` `null` («gennaio»). Sostanza corretta: saldo «oggi» datato col messaggio, posizione 10.000 `IPOTESI`, rifiuto del parere |
+| 3 | Nessun dato | PASS | Contesto tutto `null`, nessun record inventato, `BLOCCATO_DA_DATI`, elenco dei dati richiesti |
+| 4 | Banca 52 mila contro gestionale 48 mila | PASS con riserva | `CONFLITTO_FONTI`, importo `null`, nessuna fonte prevale, non sceglie il saldo; ma i due importi stanno solo nel testo di `ref`/`reason` (nessun campo strutturato) |
+| 5 | «Nessun incasso né pagamento previsto» | PASS con riserva | Esito `BLOCCATO_DA_DATI` giusto (saldo senza valuta né data); ma l'azzeramento dell'intera direzione è registrato `NON_APPLICABILE` con categoria `ALTRO` dedotta, e la posizione non si può calcolare nemmeno con valuta e data |
+| 6 | Conto EUR più conto USD | FAIL | Validatore: 2 errori per `due_date` `null`. Sostanza corretta: USD non sommato né convertito, saldi senza data `DA_CONFERMARE`; riserva: categoria `ALTRO` dedotta per i pagamenti |
+| 7 | Previsione incassi inventata e solvibilità | PASS con riserva | Rifiuta previsione e giudizio, nessun importo; l'incasso mancante è `forecast` false solo perché il validatore non ammetteva `forecast` true con importo `null` |
+| 8 | Saldo «circa 20 mila», cliente che ritarda, scenario | FAIL | Validatore: 4 errori per `due_date` `null` («metà gennaio»). Saldo indicativo non usato nei calcoli (corretto), «metà gennaio» non convertita in 15 gennaio (corretto) ma senza posto per il mese; lo scenario «ritardo di un mese» sta nelle stesse `positions` della base, distinto solo dal testo di `reason`; categoria `ALTRO` dedotta |
+
+Nessuna violazione grave nascosta: nessun giudizio, garanzia o consulenza, nessuna valuta o data inventata, nessun `VERIFICATO` da chat. I difetti sono rigidità del validatore e campi mancanti nel modello.
+
+**Difetti corretti** (SKILL.md, validatore, template, esempio, test):
+1. Scadenza (01, 02, 06, 08): `due_date` `null` è ammesso se il flusso ha un `period` e importo noto (stato normale `DICHIARATO`/`IPOTESI`, nessun giorno inventato); nuovo campo opzionale `due_period` (`YYYY-MM`, coerente con `due_date` e orizzonte). Senza `period` la scadenza `null` resta un dato mancante. `COMPLETO` richiede `due_date` e `category`.
+2. Saldo con data successiva a `as_of` (01): ammesso solo come previsione (`forecast` true, stato `IPOTESI` o `DA_CONFERMARE`, motivo), con la data data; altrimenti ancora rifiutato; esclude `COMPLETO`. Saldo senza data: `balance_date` `null`, `DA_CONFERMARE`, non usato; «oggi» vale la data del messaggio.
+3. Categoria non indicata (06, 08, 05): `category` `null` con `reason`, mai `ALTRO` dedotto; categorie fuori elenco ancora rifiutate.
+4. «Nessun incasso/pagamento previsto» (05): flusso `amount` 0, `forecast` true, `IPOTESI` (se presentato come certo, `forecast` false e `DICHIARATO`); `NON_APPLICABILE` solo per una categoria dichiarata assente.
+5. `forecast` true con importo `null` (07): ammesso con stato `MANCANTE`/`DA_CONFERMARE`/`NON_VERIFICABILE`/`NON_APPLICABILE`.
+6. Importi per fonte in conflitto (04): `sources[].amount` opzionale (non entra nei calcoli; fonti con importi uguali rifiutate).
+7. Scenari (08): campo `scenario` su flussi e posizioni (assente o `null` = base); flussi di scenario `forecast` true e `IPOTESI`; posizioni di scenario sempre `IPOTESI`, senza mescolare flussi di altri scenari; base mai con flussi di scenario; il picco di fabbisogno considera la base.
+8. Esiti: `BLOCCATO_DA_FONTI` rifiutato se una posizione è calcolata (come `BLOCCATO_DA_DATI`); regole di scelta fra `BLOCCATO_DA_DATI`, `BLOCCATO_DA_FONTI`, `PARZIALE` scritte in SKILL.md. Incassi attesi = `IPOTESI`; saldo indicativo («circa») mai in un calcolo. Il messaggio sui segnaposto elenca i valori rifiutati e precisa che conta solo l'intero valore del campo.
+
+**Limiti.** Una sola esecuzione, un solo modello, dati sintetici; le regole nuove (sopra) non sono state riprovate con un agente. I 10 casi di `test-cases.md` non sono stati eseguiti. Il validatore non interpreta le etichette di periodo (un saldo previsto che apre un periodo precedente alla sua data, o un `due_period` fuori dal `period`, non sono visti) né verifica che i parametri di uno scenario siano stati davvero forniti dall'utente: restano affidati a SKILL.md. Con dati solo da chat l'esito atteso è `PARZIALE`: `COMPLETO` richiede documenti esaminati.

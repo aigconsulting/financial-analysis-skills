@@ -9,6 +9,9 @@ una previsione è IPOTESI e rende IPOTESI ogni posizione che la usa; VERIFICATO 
 DICHIARATO con riferimento; CONFLITTO_FONTI solo con due fonti documentali distinte e valore null;
 COMPLETO solo con contesto e orizzonte noti, saldi e flussi VERIFICATI nella valuta del contesto, nessuna lacuna aperta;
 nessuna soglia, garanzia di liquidità, rating o parere finanziario/legale.
+Scadenza: due_date (giorno ISO) può essere null se il flusso è assegnato a un periodo dichiarato (nessun giorno inventato);
+due_period (YYYY-MM) opzionale registra la scadenza a livello di mese. Saldo con data successiva a as_of solo come previsione
+(forecast true, IPOTESI o DA_CONFERMARE). Scenari alternativi: campo scenario (assente o null = base).
 """
 import json
 import math
@@ -45,6 +48,7 @@ PLACEHOLDERS = {"", "n.d.", "nd", "n/a", "na", "tbd", "todo", "??", "?", "xxx", 
                 "ignoto", "ignota", "unknown", "da confermare"}
 UNKNOWN_PERIMETER = {"ignoto", "non noto", "non indicato", "sconosciuto", "unknown", "da confermare"}
 CURRENCY_CODE_RE = re.compile(r"^[A-Z]{3}$")
+PERIOD_RE = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
 ID_RE = re.compile(r"^[A-Z]{2,5}-\d{2,}$")
 TOL = 1e-6
 
@@ -80,9 +84,24 @@ def _walk(node, path, errors):
             _walk(v, f"{path}[{i}]", errors)
     elif isinstance(node, str):
         if node != "" and node.strip().lower() in PLACEHOLDERS:
-            errors.append(f"{path}: segnaposto {node!r} non ammesso, il dato mancante è null")
+            errors.append(f"{path}: segnaposto {node!r} non ammesso come intero valore del campo (rifiutati: n.d., TBD, non indicato, ignoto, -, da confermare, ...); il dato mancante è null. Le frasi descrittive restano ammesse")
         if any(p in node.lower() for p in FORBIDDEN_PHRASES):
             errors.append(f"{path}: formula non ammessa (nessuna garanzia di liquidità o solvibilità)")
+
+
+def _source_amounts(srcs, tag, errors):
+    """Importo riportato da ciascuna fonte in conflitto (opzionale, mai usato nei calcoli)."""
+    if not isinstance(srcs, list):
+        return
+    vals = []
+    for i, s in enumerate(srcs):
+        if isinstance(s, dict) and s.get("amount") is not None:
+            if not _num(s["amount"]):
+                errors.append(f"{tag}.sources[{i}].amount: numero finito oppure assente (importo riportato da quella fonte)")
+            else:
+                vals.append(s["amount"])
+    if len(vals) >= 2 and all(_same(vals[0], v) for v in vals[1:]):
+        errors.append(f"{tag}.sources: gli importi riportati dalle fonti coincidono, non c'è conflitto")
 
 
 def _source_ok(src, status, tag, errors):
@@ -98,12 +117,12 @@ def _source_ok(src, status, tag, errors):
             errors.append(f"{tag}.source.date: data ISO oppure null")
 
 
-def _record(rec, tag, nullable, errors):
+def _record(rec, tag, nullable, errors, optional=()):
     """Controlli comuni a saldi e flussi. Restituisce True se ci sono null."""
     status = rec.get("status")
     if status not in STATUSES:
         errors.append(f"{tag}.status: {status!r} fuori dal vocabolario; stati ammessi: {STATUS_LIST}")
-    for k in nullable:
+    for k in tuple(nullable) + tuple(optional):
         v = rec.get(k)
         if k in ("due_date", "balance_date"):
             if v is not None and not _iso(v):
@@ -134,6 +153,7 @@ def _record(rec, tag, nullable, errors):
         good = [s for s in srcs if isinstance(s, dict) and _text(s.get("ref")) and _iso(s.get("date"))] if isinstance(srcs, list) else []
         if len({s["ref"].strip().lower() for s in good}) < 2:
             errors.append(f"{tag}.sources: CONFLITTO_FONTI richiede almeno due fonti documentali distinte, ciascuna con ref e date ISO")
+        _source_amounts(srcs, tag, errors)
     else:
         _source_ok(rec.get("source"), status, tag, errors)
     return has_null
@@ -226,8 +246,20 @@ def validate(doc):
             if not _text(b.get("reason")):
                 errors.append(f"{t}.reason: valuta diversa dal contesto o ignota, motivo richiesto (non omogenea: nessuna somma senza cambio documentato)")
         bd = b.get("balance_date")
-        if _iso(bd) and _iso(ctx.get("as_of")) and bd > ctx["as_of"]:
-            errors.append(f"{t}.balance_date: un saldo non può essere successivo alla data di riferimento (una cassa futura è una previsione, non un saldo)")
+        bfc = b.get("forecast")
+        if bfc is not None and not isinstance(bfc, bool):
+            errors.append(f"{t}.forecast: true/false oppure assente")
+            bfc = None
+        future = _iso(bd) and _iso(ctx.get("as_of")) and bd > ctx["as_of"]
+        if bfc is True:
+            if not future:
+                errors.append(f"{t}.forecast: un saldo previsto ha balance_date successiva alla data di riferimento {ctx.get('as_of')}")
+            if b.get("status") not in ("IPOTESI", "DA_CONFERMARE"):
+                errors.append(f"{t}: un saldo previsto (forecast true) ha stato IPOTESI o DA_CONFERMARE, non {b.get('status')}")
+            if not _text(b.get("reason")):
+                errors.append(f"{t}.reason: saldo previsto, motivo richiesto (previsione, non saldo)")
+        elif future:
+            errors.append(f"{t}.balance_date: un saldo non può essere successivo alla data di riferimento; una cassa futura si registra come previsione (forecast true, stato IPOTESI o DA_CONFERMARE)")
         _record(b, t, ("amount", "balance_date"), errors)
 
     # incassi e pagamenti attesi
@@ -237,8 +269,10 @@ def validate(doc):
         t = f["id"]
         if f.get("direction") not in DIRECTIONS:
             errors.append(f"{t}.direction: uno tra {', '.join(DIRECTIONS)}")
-        if f.get("category") not in CATEGORIES:
-            errors.append(f"{t}.category: una tra {CATEGORIES_LIST}")
+        if "category" not in f or (f.get("category") is not None and f.get("category") not in CATEGORIES):
+            errors.append(f"{t}.category: una tra {CATEGORIES_LIST}, oppure null se l'utente non la indica (ALTRO solo se dichiarato)")
+        elif f.get("category") is None and not _text(f.get("reason")):
+            errors.append(f"{t}.reason: categoria null, motivo richiesto")
         if not _text(f.get("description")):
             errors.append(f"{t}.description: richiesto")
         if "period" not in f or (f.get("period") is not None and not _text(f.get("period"))):
@@ -253,12 +287,31 @@ def validate(doc):
                 errors.append(f"{t}.reason: valuta diversa dal contesto o ignota, motivo richiesto")
         if not isinstance(f.get("forecast"), bool):
             errors.append(f"{t}.forecast: true/false richiesto (una previsione è IPOTESI)")
-        elif f["forecast"] and f.get("status") != "IPOTESI":
-            errors.append(f"{t}: un flusso previsto (forecast true) ha stato IPOTESI, non {f.get('status')}")
+        elif f["forecast"] and f.get("status") != "IPOTESI" and not (f.get("status") in NO_DATA and f.get("amount") is None):
+            errors.append(f"{t}: un flusso previsto (forecast true) ha stato IPOTESI, non {f.get('status')} (salvo importo null con stato {NO_DATA_LIST})")
+        sc = f.get("scenario")
+        if sc is not None:
+            if not _text(sc):
+                errors.append(f"{t}.scenario: etichetta di testo oppure assente/null (base)")
+            elif not (f.get("forecast") is True and (f.get("status") == "IPOTESI" or f.get("amount") is None)):
+                errors.append(f"{t}: un flusso di scenario ha forecast true e stato IPOTESI (parametri forniti dall'utente)")
+        dp = f.get("due_period")
+        if dp is not None:
+            if not (isinstance(dp, str) and PERIOD_RE.match(dp)):
+                errors.append(f"{t}.due_period: mese YYYY-MM oppure null")
+            else:
+                if _iso(f.get("due_date")) and f["due_date"][:7] != dp:
+                    errors.append(f"{t}.due_period: {dp} non coincide con il mese di due_date {f['due_date']}")
+                if hz.get("start") and hz.get("end") and not (hz["start"][:7] <= dp <= hz["end"][:7]):
+                    errors.append(f"{t}.due_period: {dp} fuori dall'orizzonte {hz['start']} / {hz['end']}")
         dd = f.get("due_date")
         if _iso(dd) and hz.get("start") and hz.get("end") and not (hz["start"] <= dd <= hz["end"]):
             errors.append(f"{t}.due_date: fuori dall'orizzonte {hz['start']} / {hz['end']}")
-        _record(f, t, ("amount", "due_date"), errors)
+        # scadenza: due_date null ammesso se il flusso è assegnato a un periodo dichiarato (nessun giorno inventato)
+        if f.get("period") is None:
+            _record(f, t, ("amount", "due_date"), errors)
+        else:
+            _record(f, t, ("amount",), errors, optional=("due_date",))
 
     # posizione netta per periodo
     poss = _list(doc, "positions", errors)
@@ -270,6 +323,10 @@ def validate(doc):
         if p.get("currency") is not None and not _text(p.get("currency")):
             errors.append(f"{t}.currency: valuta oppure null")
         status, closing = p.get("status"), p.get("closing")
+        psc = p.get("scenario")
+        if psc is not None and not _text(psc):
+            errors.append(f"{t}.scenario: etichetta di testo oppure assente/null (base)")
+            psc = None
         if status not in STATUSES:
             errors.append(f"{t}.status: {status!r} fuori dal vocabolario; stati ammessi: {STATUS_LIST}")
         for k in ("opening", "inflows", "outflows", "closing"):
@@ -308,6 +365,9 @@ def validate(doc):
                 if src is None or op == t:
                     errors.append(f"{t}.opening_position_id: {op} inesistente o la posizione stessa")
                     inputs_ok = False
+                elif src.get("scenario") not in (None, psc):
+                    errors.append(f"{t}.opening_position_id: {op} appartiene a un altro scenario ({src.get('scenario')!r}); una posizione apre da base o dal proprio scenario")
+                    inputs_ok = False
                 elif not _num(src.get("closing")):
                     errors.append(f"{t}: posizione {op} senza saldo finale; opening null")
                     inputs_ok = False
@@ -328,6 +388,8 @@ def validate(doc):
                 continue
             groups[d].append(fl)
             reasons = []
+            if fl.get("scenario") not in (None, psc):
+                errors.append(f"{t}.flow_ids: {fid} appartiene allo scenario {fl.get('scenario')!r}, la posizione è {'dello scenario ' + repr(psc) if psc else 'base'}")
             if fl.get("period") != p.get("period"):
                 reasons.append("periodo diverso")
             if (fl.get("currency") or "").strip().upper() != (cur_ctx or ""):
@@ -366,9 +428,11 @@ def validate(doc):
             exp = p["opening"] + p["inflows"] - p["outflows"]
             if closing is None or not _same(closing, exp):
                 errors.append(f"{t}.closing: {closing!r} diverso dal valore ricalcolato {exp!r} (saldo iniziale + incassi - pagamenti)")
+            if psc is not None:
+                weakest = 0  # uno scenario è sempre un'ipotesi
             want = {0: "IPOTESI", 1: "DICHIARATO", 2: "VERIFICATO"}[weakest]
             if status != want:
-                errors.append(f"{t}.status: {status!r}, atteso {want} (lo stato della posizione è quello del suo input più debole; una previsione la rende IPOTESI)")
+                errors.append(f"{t}.status: {status!r}, atteso {want} (lo stato della posizione è quello del suo input più debole; una previsione o uno scenario la rende IPOTESI)")
         if status == "VERIFICATO" and closing is None:
             errors.append(f"{t}: VERIFICATO richiede un saldo finale calcolato")
 
@@ -377,8 +441,9 @@ def validate(doc):
         if not isinstance(pk, dict):
             errors.append("peak_need: oggetto {value, status, reason} oppure assente")
         else:
-            closes = [p.get("closing") for p in pos.values()]
-            curs = {(p.get("currency") or "").strip().upper() for p in pos.values()}
+            base = [p for p in pos.values() if p.get("scenario") is None]  # il picco riguarda solo lo scenario base
+            closes = [p.get("closing") for p in base]
+            curs = {(p.get("currency") or "").strip().upper() for p in base}
             computable = bool(closes) and all(_num(c) for c in closes) and curs == {cur_ctx}
             if computable:
                 exp = max(0.0, -min(closes))
@@ -387,7 +452,7 @@ def validate(doc):
                 if pk.get("status") not in USABLE:
                     errors.append(f"peak_need.status: uno tra {', '.join(USABLE)}")
                 else:
-                    w = min(RANK[p["status"]] for p in pos.values() if p.get("status") in RANK)
+                    w = min(RANK[p["status"]] for p in base if p.get("status") in RANK)
                     want = {0: "IPOTESI", 1: "DICHIARATO", 2: "VERIFICATO"}[w]
                     if pk["status"] != want:
                         errors.append(f"peak_need.status: {pk['status']!r}, atteso {want} (stato della posizione più debole)")
@@ -409,6 +474,7 @@ def validate(doc):
             good = [s for s in srcs if isinstance(s, dict) and _text(s.get("ref")) and _iso(s.get("date"))] if isinstance(srcs, list) else []
             if len({s["ref"].strip().lower() for s in good}) < 2:
                 errors.append(f"{rid}.sources: CONFLITTO_FONTI richiede almeno due fonti documentali distinte, ciascuna con ref e date ISO")
+            _source_amounts(srcs, rid, errors)
         else:
             _source_ok(rc.get("source"), rc.get("status"), rid, errors)
 
@@ -442,6 +508,15 @@ def validate(doc):
         for f in flw.values():
             if f.get("period") is None:
                 errors.append(f"outcome: COMPLETO incompatibile con periodo non indicato ({f['id']})")
+            if f.get("due_date") is None:
+                errors.append(f"outcome: COMPLETO incompatibile con scadenza (due_date) non indicata ({f['id']})")
+            if f.get("category") is None:
+                errors.append(f"outcome: COMPLETO incompatibile con categoria non indicata ({f['id']})")
+            if f.get("scenario") is not None:
+                errors.append(f"outcome: COMPLETO incompatibile con flussi di scenario ({f['id']})")
+        for b in bal.values():
+            if b.get("forecast") is True:
+                errors.append(f"outcome: COMPLETO incompatibile con saldi previsti ({b['id']})")
         for p in pos.values():
             if p.get("closing") is None or p.get("status") != "VERIFICATO":
                 errors.append(f"outcome: COMPLETO richiede posizioni calcolate e VERIFICATE ({p['id']}: {p.get('status')})")
@@ -455,6 +530,10 @@ def validate(doc):
         for p in pos.values():
             if p.get("closing") is not None:
                 errors.append(f"outcome: BLOCCATO_DA_DATI incompatibile con la posizione {p['id']} calcolata; con almeno una posizione calcolata l'esito è PARZIALE")
+    if outcome == "BLOCCATO_DA_FONTI":
+        for p in pos.values():
+            if p.get("closing") is not None:
+                errors.append(f"outcome: BLOCCATO_DA_FONTI incompatibile con la posizione {p['id']} calcolata; con almeno una posizione calcolata l'esito è PARZIALE (la fonte mancante resta tra le lacune)")
     if cur_ctx is None:
         for p in pos.values():
             if p.get("closing") is not None:

@@ -34,7 +34,7 @@
   "flows": [
     {
       "id": "FLW-01", "direction": "incasso", "category": "CLIENTI", "description": "Incassi da clienti attesi a gennaio",
-      "period": "2026-01", "currency": "EUR", "amount": 90000, "due_date": "2026-01-31", "forecast": true,
+      "period": "2026-01", "currency": "EUR", "amount": 90000, "due_date": "2026-01-31", "due_period": "2026-01", "forecast": true,
       "status": "IPOTESI", "reason": null, "source": null
     },
     {
@@ -51,7 +51,7 @@
     },
     {
       "id": "FLW-04", "direction": "incasso", "category": "CLIENTI", "description": "Incassi da clienti attesi a febbraio",
-      "period": "2026-02", "currency": "EUR", "amount": 50000, "due_date": "2026-02-28", "forecast": true,
+      "period": "2026-02", "currency": "EUR", "amount": 50000, "due_date": null, "due_period": "2026-02", "forecast": true,
       "status": "IPOTESI", "reason": null, "source": null
     },
     {
