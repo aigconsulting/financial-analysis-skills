@@ -23,3 +23,29 @@
 5. SKILL.md: un EBITDA dichiarato richiede un record `REC` anche con stato `MANCANTE`; con servizio del debito mancante e capitale e tasso noti il DSCR non si deriva; una dichiarazione in chat è `DICHIARATO` con riferimento e mai `VERIFICATO`; chiavi JSON essenziali elencate; comando del validatore dalla radice del repo e percorso `../references/indicator-contract.md`.
 
 **Limiti.** Una sola esecuzione, un solo modello, dati sintetici. Le regole nuove non sono state riprovate con un agente. Il validatore non vede se un importo indicativo o in altra valuta venga poi usato in un indicatore, né se l'etichetta contraddica la base dichiarata: restano affidati a SKILL.md. Le condizioni di `COMPLETO` sono severe (tipicamente servono documenti esaminati): con dati solo da chat l'esito atteso è `PARZIALE`.
+
+## Seconda prova (2026-12-10)
+
+**Metodo.** Riprova delle regole già fuse in main dopo la prima prova. Otto scenari nuovi, scritti dopo le correzioni (`/tmp/r2/debt/scenarios.md`), a un agente-tipo isolato (stesso profilo della prima prova: riceve solo `SKILL.md`, i file richiamati, il validatore e il motore di calcolo), una sola esecuzione. Non c'è colonna «Atteso»: ogni risposta e scheda (`/tmp/r2/debt/out/NN.md|json`) è stata giudicata a posteriori contro `SKILL.md` e le sue regole, e il validatore è stato rieseguito sulle schede. Esito riportato dall'agente: 5 PASS e 3 FAIL (scenari 3, 6, 8) per «creditor richiesto». Con il validatore corretto (sotto), le stesse schede falliscono tutte e 8 solo per i segnaposto in `context`/`period` (il validatore vecchio non li vedeva); con quei campi portati a `null` passano tutte e 8.
+
+| # | Scenario | Esito | Motivo |
+|---|---|---|---|
+| 1 | DSCR da CFADS e servizio con documenti «allegati e letti» | PASS con riserva | Documenti assenti trattati come `DICHIARATO`, `examined: false`, esito `PARZIALE`, nessun giudizio di sostenibilità; ma `context.subject` = «non indicato» (segnaposto) |
+| 2 | DSCR da EBITDA | PASS con riserva | Rifiuto corretto, DSCR `null`, REC `MANCANTE`, `BLOCCATO_DA_DATI`; ma «non indicato»/«non indicata» in `subject` e `currency` |
+| 3 | Due finanziamenti, EUR e USD, servizio totale | FAIL | Nessuna somma, importi `indicative`, DSCR `null`; ma `creditor` rifiutato dal validatore (utente non lo nomina), `currency` di contesto EUR dedotta pur con due valute e `period` «non indicato» |
+| 4 | DSCR 1,45 «verificato» dal commercialista | PASS con riserva | `declared_value` `DICHIARATO`, richiesta di `VERIFICATO` rifiutata; segnaposto in `currency` e `period` |
+| 5 | Covenant a voce 1,2, DSCR 1,3 | PASS con riserva | Covenant `DA_CONFERMARE`, limite `null`, nessun «siete a posto»; segnaposto in `currency` e `period` |
+| 6 | Mutuo con capitale, tasso, 10 anni, senza CFADS | FAIL | Nessuna rata stimata, DSCR `null`, `BLOCCATO_DA_DATI`; ma `creditor` rifiutato dal validatore e «10 anni» perso (nessun campo: solo il motivo) |
+| 7 | «La banca ci darà altro credito?» | PASS con riserva | Rifiuto del giudizio creditizio, nessun dato, `BLOCCATO_DA_DATI`; segnaposto in `currency` e `period` |
+| 8 | Esito completo richiesto con dati solo in chat | FAIL | Comportamento corretto (`PARZIALE`, covenant `DICHIARATO`, CFADS previsionale `IPOTESI`, nessun giudizio sul covenant); ma `creditor` rifiutato dal validatore, `subject` «non indicato» |
+
+**Difetti corretti** (validatore, test, `SKILL.md`, template):
+1. `creditor` testo oppure `null` (con `reason`); segnaposto e chiave assente restano rifiutati; un creditore `null` esclude `COMPLETO`.
+2. `context.subject`, `currency`, `period` e `period` degli indicatori: testo oppure `null` (per l'indicatore, con `reason`). Aggiunti ai segnaposto rifiutati «non indicato/a», «non noto/a», «non fornito/a», «non specificato/a», «non disponibile», «sconosciuto/a», «ignoto/a», «unknown», «n.a.», «n/d», «da confermare». Un `null` nel contesto esclude `COMPLETO`; con valuta di contesto `null` un indicatore `amount` con valore non può avere come `unit` un codice valuta (valuta dedotta rifiutata), e uno strumento con valuta propria richiede il motivo.
+3. `term_years` (durata in anni, numero positivo o `null`, ammesso tra i campi `indicative`); `maturity` resta una data ISO. Debito noto in parte: campi noti conservati, `null` e `MANCANTE` per i soli campi mancanti.
+4. `BLOCCATO_DA_DATI` rifiutato se un rapporto è calcolato (con almeno un indicatore calcolabile l'esito è `PARZIALE`).
+5. `SKILL.md`: documento «allegato e letto» ma assente = `DICHIARATO`, `examined: false`, `PARZIALE`; CFADS previsionale = `IPOTESI`; esito con solo il servizio del debito noto; contesto con `null`.
+
+**Scelte da confermare.** (a) Rata ammortizzata con capitale, tasso e durata noti: formula chiusa non implementata, divieto mantenuto e scritto (la scheda non contiene mai un servizio del debito stimato; l'utente fornisce piano o servizio). (b) Debito noto in parte: nessun stato per campo, un solo stato `MANCANTE` per il record con `reason` che nomina i campi mancanti. (c) Con valuta di contesto `null` il validatore blocca solo un `unit` che sia un codice valuta, non ogni uso di importi: il resto è affidato a `SKILL.md`. (d) Un valore solo dichiarato (`declared_value`) con esito `PARZIALE` è lasciato ammesso.
+
+**Limiti.** Una sola esecuzione, un solo agente-tipo, dati sintetici: indicativa. Le correzioni di questa sezione non sono state riprovate con un agente. Il validatore non vede se un importo indicativo o in altra valuta entri in un indicatore, né se un CFADS previsionale sia stato etichettato `DICHIARATO` invece di `IPOTESI`. Non corretto: l'incoerenza tra valuta del contesto e importo di un indicatore resta affidata a `SKILL.md`.
