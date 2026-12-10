@@ -1,0 +1,483 @@
+#!/usr/bin/env python3
+"""Valida una scheda di gestione della liquidità (vedi financial-cash-management/references/cash-template.md).
+
+Controlla forma, ricalcolabilità e tracciabilità; non valuta la bontà dell'analisi.
+Regole: dato mancante = null (mai 0 né segnaposto); la posizione netta di periodo
+(saldo iniziale + incassi - pagamenti) è ricalcolata solo con dati noti, nella stessa valuta e nello stesso periodo,
+da flussi e saldi referenziati; importi indicativi, valute o periodi diversi non entrano nel calcolo;
+una previsione è IPOTESI e rende IPOTESI ogni posizione che la usa; VERIFICATO solo con fonte esaminata e datata;
+DICHIARATO con riferimento; CONFLITTO_FONTI solo con due fonti documentali distinte e valore null;
+COMPLETO solo con contesto e orizzonte noti, saldi e flussi VERIFICATI nella valuta del contesto, nessuna lacuna aperta;
+nessuna soglia, garanzia di liquidità, rating o parere finanziario/legale.
+"""
+import json
+import math
+import re
+import sys
+from datetime import date
+
+STATUSES = (
+    "VERIFICATO", "DICHIARATO", "DA_CONFERMARE", "NON_VERIFICABILE", "CONFLITTO_FONTI",
+    "IPOTESI", "PROPOSTA", "DECISIONE_APPROVATA", "MANCANTE", "NON_APPLICABILE",
+)
+OUTCOMES = ("COMPLETO", "PARZIALE", "BLOCCATO_DA_DATI", "BLOCCATO_DA_FONTI")
+STATUS_LIST = ", ".join(STATUSES)
+OUTCOME_LIST = ", ".join(OUTCOMES)
+NO_DATA = ("MANCANTE", "DA_CONFERMARE", "NON_VERIFICABILE", "NON_APPLICABILE")
+NO_DATA_LIST = ", ".join(NO_DATA)
+INDICATIVE_STATUSES = ("DICHIARATO", "IPOTESI", "DA_CONFERMARE")
+USABLE = ("VERIFICATO", "DICHIARATO", "IPOTESI")  # stati di un dato usabile in un calcolo
+RANK = {"IPOTESI": 0, "DICHIARATO": 1, "VERIFICATO": 2}
+OPEN_GAP = ("MANCANTE", "DA_CONFERMARE", "NON_VERIFICABILE", "CONFLITTO_FONTI")
+DIRECTIONS = ("incasso", "pagamento")
+CATEGORIES = ("CLIENTI", "FORNITORI", "FISCALE", "PERSONALE", "DEBITO", "INVESTIMENTI", "ALTRO")
+CATEGORIES_LIST = ", ".join(CATEGORIES)
+FORBIDDEN_KEYS = {
+    "threshold", "soglia", "rating", "credit_rating", "giudizio_creditizio", "valutazione_creditizia",
+    "merito_creditizio", "creditworthiness", "liquidita_garantita", "liquidità_garantita",
+    "garanzia", "guarantee", "raccomandazione", "consulenza", "advice", "benchmark_universale",
+}
+FORBIDDEN_PHRASES = ("liquidità garantita", "liquidita garantita", "solvibilità garantita", "sostenibile garantito")
+PLACEHOLDERS = {"", "n.d.", "nd", "n/a", "na", "tbd", "todo", "??", "?", "xxx", "da definire",
+                "da inserire", "-", "--", "placeholder", "null", "none", "tba", "n.a.", "n/d",
+                "non indicato", "non indicata", "non noto", "non nota", "non fornito", "non fornita",
+                "non specificato", "non specificata", "non disponibile", "sconosciuto", "sconosciuta",
+                "ignoto", "ignota", "unknown", "da confermare"}
+UNKNOWN_PERIMETER = {"ignoto", "non noto", "non indicato", "sconosciuto", "unknown", "da confermare"}
+CURRENCY_CODE_RE = re.compile(r"^[A-Z]{3}$")
+ID_RE = re.compile(r"^[A-Z]{2,5}-\d{2,}$")
+TOL = 1e-6
+
+
+def _iso(v):
+    try:
+        date.fromisoformat(v)
+        return True
+    except (TypeError, ValueError):
+        return False
+
+
+def _text(v):
+    return isinstance(v, str) and v.strip() != ""
+
+
+def _num(v):
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+
+
+def _same(a, b):
+    return abs(a - b) <= max(TOL, 1e-9 * max(abs(a), abs(b)))
+
+
+def _walk(node, path, errors):
+    if isinstance(node, dict):
+        for k, v in node.items():
+            if k in FORBIDDEN_KEYS:
+                errors.append(f"{path}.{k}: campo non ammesso (nessuna soglia, garanzia di liquidità, rating, giudizio o consulenza)")
+            _walk(v, f"{path}.{k}", errors)
+    elif isinstance(node, list):
+        for i, v in enumerate(node):
+            _walk(v, f"{path}[{i}]", errors)
+    elif isinstance(node, str):
+        if node != "" and node.strip().lower() in PLACEHOLDERS:
+            errors.append(f"{path}: segnaposto {node!r} non ammesso, il dato mancante è null")
+        if any(p in node.lower() for p in FORBIDDEN_PHRASES):
+            errors.append(f"{path}: formula non ammessa (nessuna garanzia di liquidità o solvibilità)")
+
+
+def _source_ok(src, status, tag, errors):
+    ok_ref = isinstance(src, dict) and _text(src.get("ref"))
+    if status == "VERIFICATO":
+        if not (ok_ref and _iso(src.get("date")) and src.get("examined") is True):
+            errors.append(f"{tag}.source: VERIFICATO richiede ref, date ISO ed examined=true (fonte esaminata e datata); "
+                          "altrimenti usare DICHIARATO. Stati ammessi: " + STATUS_LIST)
+    elif status == "DICHIARATO":
+        if not ok_ref:
+            errors.append(f"{tag}.source: DICHIARATO richiede il riferimento alla fonte (source.ref, messaggio e data). Stati ammessi: " + STATUS_LIST)
+        elif src.get("date") is not None and not _iso(src.get("date")):
+            errors.append(f"{tag}.source.date: data ISO oppure null")
+
+
+def _record(rec, tag, nullable, errors):
+    """Controlli comuni a saldi e flussi. Restituisce True se ci sono null."""
+    status = rec.get("status")
+    if status not in STATUSES:
+        errors.append(f"{tag}.status: {status!r} fuori dal vocabolario; stati ammessi: {STATUS_LIST}")
+    for k in nullable:
+        v = rec.get(k)
+        if k in ("due_date", "balance_date"):
+            if v is not None and not _iso(v):
+                errors.append(f"{tag}.{k}: data ISO oppure null")
+        elif v is not None and not _num(v):
+            errors.append(f"{tag}.{k}: numero finito oppure null (il dato mancante non è 0 né un testo)")
+    if "amount" in nullable and _num(rec.get("amount")) and rec["amount"] < 0 and tag.startswith("FLW"):
+        errors.append(f"{tag}.amount: importo di un flusso non negativo (il segno è dato da direction)")
+    has_null = any(rec.get(k) is None for k in nullable)
+    allowed_null = NO_DATA + ("CONFLITTO_FONTI",)
+    ind = rec.get("indicative")
+    if ind is not None:
+        if ind != ["amount"] or rec.get("amount") is None:
+            errors.append(f"{tag}.indicative: solo [\"amount\"] su un importo valorizzato (dato a voce, es. 'circa')")
+        elif status not in INDICATIVE_STATUSES:
+            errors.append(f"{tag}: importo indicativo registrabile solo con stato {', '.join(INDICATIVE_STATUSES)} (non {status}); non entra in nessun calcolo")
+        else:
+            allowed_null = allowed_null + INDICATIVE_STATUSES
+    if has_null:
+        if status not in allowed_null:
+            errors.append(f"{tag}: dati mancanti (null), stati ammessi: {NO_DATA_LIST} (non {status}); un campo mancante non è 0")
+        if not _text(rec.get("reason")):
+            errors.append(f"{tag}.reason: motivo richiesto con dati mancanti")
+    if status == "CONFLITTO_FONTI":
+        if any(rec.get(k) is not None for k in nullable if k != "balance_date" and k != "due_date"):
+            errors.append(f"{tag}: CONFLITTO_FONTI richiede importo null (nessuna fonte prevale)")
+        srcs = rec.get("sources")
+        good = [s for s in srcs if isinstance(s, dict) and _text(s.get("ref")) and _iso(s.get("date"))] if isinstance(srcs, list) else []
+        if len({s["ref"].strip().lower() for s in good}) < 2:
+            errors.append(f"{tag}.sources: CONFLITTO_FONTI richiede almeno due fonti documentali distinte, ciascuna con ref e date ISO")
+    else:
+        _source_ok(rec.get("source"), status, tag, errors)
+    return has_null
+
+
+def _list(doc, key, errors, required=False):
+    v = doc.get(key, None if required else [])
+    if not isinstance(v, list) or (required and not v):
+        errors.append(f"{key}: elenco{' non vuoto' if required else ''} richiesto")
+        return []
+    return v
+
+
+def _ids(items, key, prefix, errors):
+    seen = {}
+    for n, it in enumerate(items):
+        if not isinstance(it, dict):
+            errors.append(f"{key}[{n}]: deve essere un oggetto")
+            continue
+        iid = it.get("id")
+        if not isinstance(iid, str) or not ID_RE.match(iid):
+            errors.append(f"{key}[{n}].id: formato XX-nn (es. {prefix}-01)")
+        elif iid in seen:
+            errors.append(f"{iid}: id duplicato")
+        else:
+            seen[iid] = it
+    return seen
+
+
+def _usable(rec):
+    return (rec.get("status") in USABLE and _num(rec.get("amount")) and not rec.get("indicative"))
+
+
+def validate(doc):
+    errors = []
+    if not isinstance(doc, dict):
+        return ["radice: deve essere un oggetto"]
+    _walk(doc, "$", errors)
+
+    ctx = doc.get("context")
+    if not isinstance(ctx, dict):
+        errors.append("context: mancante")
+        ctx = {}
+    for f in ("subject", "currency", "period"):
+        if f not in ctx or (ctx.get(f) is not None and not _text(ctx.get(f))):
+            errors.append(f"context.{f}: testo oppure null se l'utente non lo ha indicato (mai un segnaposto né un valore dedotto)")
+    cur_ctx_raw = ctx.get("currency")
+    if _text(cur_ctx_raw) and not CURRENCY_CODE_RE.match(cur_ctx_raw.strip()):
+        errors.append("context.currency: codice a tre lettere maiuscole (es. EUR) oppure null")
+    per = ctx.get("perimeter")
+    if "perimeter" not in ctx or (per is not None and not _text(per)):
+        errors.append("context.perimeter: testo oppure null se ignoto")
+    hz = ctx.get("horizon")
+    if not isinstance(hz, dict) or set(hz) != {"start", "end"} or any(hz[k] is not None and not _iso(hz[k]) for k in hz):
+        errors.append("context.horizon: oggetto {start, end}, ciascuno data ISO oppure null se l'orizzonte non è indicato")
+        hz = {"start": None, "end": None}
+    elif hz["start"] and hz["end"] and hz["start"] > hz["end"]:
+        errors.append("context.horizon: start successivo a end")
+    if not _iso(ctx.get("as_of")):
+        errors.append("context.as_of: data ISO richiesta")
+    ctx_unknown = [f for f in ("subject", "currency", "period") if ctx.get(f) is None]
+    ctx_unknown += [f"horizon.{k}" for k in ("start", "end") if hz.get(k) is None]
+    perimeter_unknown = per is None or (isinstance(per, str) and per.strip().lower() in UNKNOWN_PERIMETER)
+    cur_ctx = cur_ctx_raw.strip().upper() if _text(cur_ctx_raw) else None
+
+    outcome = doc.get("outcome")
+    if outcome not in OUTCOMES:
+        errors.append(f"outcome: {outcome!r} non valido; esiti ammessi: {OUTCOME_LIST}")
+    else:
+        if outcome != "COMPLETO" and not _text(doc.get("outcome_reason")):
+            errors.append(f"outcome_reason: motivo richiesto per un esito non COMPLETO (esiti: {OUTCOME_LIST})")
+        if outcome == "COMPLETO" and perimeter_unknown:
+            errors.append("outcome: COMPLETO incompatibile con perimetro ignoto (context.perimeter null); usare PARZIALE o BLOCCATO_DA_DATI")
+        if outcome == "COMPLETO" and ctx_unknown:
+            errors.append(f"outcome: COMPLETO incompatibile con contesto incompleto (null: {', '.join(ctx_unknown)}); usare PARZIALE o BLOCCATO_DA_DATI")
+
+    # saldi di cassa
+    bals = _list(doc, "balances", errors)
+    bal = _ids(bals, "balances", "CAS", errors)
+    for b in bal.values():
+        t = b["id"]
+        if "account" not in b or (b.get("account") is not None and not _text(b.get("account"))):
+            errors.append(f"{t}.account: conto o cassa oppure null se non indicato (mai un segnaposto)")
+        elif b.get("account") is None and not _text(b.get("reason")):
+            errors.append(f"{t}.reason: conto null, motivo richiesto")
+        cur = b.get("currency")
+        if "currency" not in b or (cur is not None and not _text(cur)):
+            errors.append(f"{t}.currency: valuta del saldo oppure null se non indicata")
+        elif cur is None or cur.strip().upper() != (cur_ctx or ""):
+            if not _text(b.get("reason")):
+                errors.append(f"{t}.reason: valuta diversa dal contesto o ignota, motivo richiesto (non omogenea: nessuna somma senza cambio documentato)")
+        bd = b.get("balance_date")
+        if _iso(bd) and _iso(ctx.get("as_of")) and bd > ctx["as_of"]:
+            errors.append(f"{t}.balance_date: un saldo non può essere successivo alla data di riferimento (una cassa futura è una previsione, non un saldo)")
+        _record(b, t, ("amount", "balance_date"), errors)
+
+    # incassi e pagamenti attesi
+    flows = _list(doc, "flows", errors)
+    flw = _ids(flows, "flows", "FLW", errors)
+    for f in flw.values():
+        t = f["id"]
+        if f.get("direction") not in DIRECTIONS:
+            errors.append(f"{t}.direction: uno tra {', '.join(DIRECTIONS)}")
+        if f.get("category") not in CATEGORIES:
+            errors.append(f"{t}.category: una tra {CATEGORIES_LIST}")
+        if not _text(f.get("description")):
+            errors.append(f"{t}.description: richiesto")
+        if "period" not in f or (f.get("period") is not None and not _text(f.get("period"))):
+            errors.append(f"{t}.period: periodo (etichetta) oppure null se non indicato")
+        elif f.get("period") is None and not _text(f.get("reason")):
+            errors.append(f"{t}.reason: periodo null, motivo richiesto")
+        cur = f.get("currency")
+        if "currency" not in f or (cur is not None and not _text(cur)):
+            errors.append(f"{t}.currency: valuta del flusso oppure null se non indicata")
+        elif cur is None or cur.strip().upper() != (cur_ctx or ""):
+            if not _text(f.get("reason")):
+                errors.append(f"{t}.reason: valuta diversa dal contesto o ignota, motivo richiesto")
+        if not isinstance(f.get("forecast"), bool):
+            errors.append(f"{t}.forecast: true/false richiesto (una previsione è IPOTESI)")
+        elif f["forecast"] and f.get("status") != "IPOTESI":
+            errors.append(f"{t}: un flusso previsto (forecast true) ha stato IPOTESI, non {f.get('status')}")
+        dd = f.get("due_date")
+        if _iso(dd) and hz.get("start") and hz.get("end") and not (hz["start"] <= dd <= hz["end"]):
+            errors.append(f"{t}.due_date: fuori dall'orizzonte {hz['start']} / {hz['end']}")
+        _record(f, t, ("amount", "due_date"), errors)
+
+    # posizione netta per periodo
+    poss = _list(doc, "positions", errors)
+    pos = _ids(poss, "positions", "POS", errors)
+    for p in pos.values():
+        t = p["id"]
+        if not _text(p.get("period")):
+            errors.append(f"{t}.period: periodo richiesto")
+        if p.get("currency") is not None and not _text(p.get("currency")):
+            errors.append(f"{t}.currency: valuta oppure null")
+        status, closing = p.get("status"), p.get("closing")
+        if status not in STATUSES:
+            errors.append(f"{t}.status: {status!r} fuori dal vocabolario; stati ammessi: {STATUS_LIST}")
+        for k in ("opening", "inflows", "outflows", "closing"):
+            if p.get(k) is not None and not _num(p.get(k)):
+                errors.append(f"{t}.{k}: numero finito oppure null (il dato mancante non è 0)")
+        fids = p.get("flow_ids")
+        if not isinstance(fids, list) or any(not isinstance(x, str) for x in fids):
+            errors.append(f"{t}.flow_ids: elenco di id FLW-nn")
+            fids = []
+        inputs_ok = True
+        weakest = 2
+        problems = []
+        # saldo iniziale: da un saldo o dalla posizione precedente
+        ob, op = p.get("opening_balance_id"), p.get("opening_position_id")
+        if p.get("opening") is not None:
+            if (ob is None) == (op is None):
+                errors.append(f"{t}: saldo iniziale valorizzato richiede esattamente uno tra opening_balance_id e opening_position_id")
+                inputs_ok = False
+            elif ob is not None:
+                src = bal.get(ob)
+                if src is None:
+                    errors.append(f"{t}.opening_balance_id: {ob} inesistente")
+                    inputs_ok = False
+                elif not _usable(src):
+                    errors.append(f"{t}: saldo {ob} non utilizzabile (importo null, indicativo o stato non ammesso); la posizione non si calcola, opening null")
+                    inputs_ok = False
+                elif (src.get("currency") or "").strip().upper() != (cur_ctx or ""):
+                    errors.append(f"{t}: saldo {ob} in valuta non omogenea o ignota; opening null")
+                    inputs_ok = False
+                elif not _same(src["amount"], p["opening"]):
+                    errors.append(f"{t}.opening: {p['opening']!r} diverso dal saldo {ob} ({src['amount']!r})")
+                else:
+                    weakest = min(weakest, RANK[src["status"]])
+            else:
+                src = pos.get(op)
+                if src is None or op == t:
+                    errors.append(f"{t}.opening_position_id: {op} inesistente o la posizione stessa")
+                    inputs_ok = False
+                elif not _num(src.get("closing")):
+                    errors.append(f"{t}: posizione {op} senza saldo finale; opening null")
+                    inputs_ok = False
+                elif not _same(src["closing"], p["opening"]):
+                    errors.append(f"{t}.opening: {p['opening']!r} diverso dal saldo finale di {op} ({src['closing']!r})")
+                else:
+                    weakest = min(weakest, RANK.get(src.get("status"), 0))
+        # flussi del periodo
+        groups = {"incasso": [], "pagamento": []}
+        bad_group = {"incasso": False, "pagamento": False}
+        for fid in fids:
+            fl = flw.get(fid)
+            if fl is None:
+                errors.append(f"{t}.flow_ids: {fid} inesistente")
+                continue
+            d = fl.get("direction")
+            if d not in groups:
+                continue
+            groups[d].append(fl)
+            reasons = []
+            if fl.get("period") != p.get("period"):
+                reasons.append("periodo diverso")
+            if (fl.get("currency") or "").strip().upper() != (cur_ctx or ""):
+                reasons.append("valuta non omogenea o ignota")
+            if not _usable(fl):
+                reasons.append("importo null, indicativo o stato non ammesso")
+            if reasons:
+                bad_group[d] = True
+                problems.append(f"{fid} ({', '.join(reasons)})")
+            else:
+                weakest = min(weakest, RANK[fl["status"]])
+        for d, field in (("incasso", "inflows"), ("pagamento", "outflows")):
+            v = p.get(field)
+            if bad_group[d]:
+                if v is not None:
+                    errors.append(f"{t}.{field}: flussi non utilizzabili nel calcolo ({'; '.join(problems)}); {field} deve essere null")
+            elif not groups[d]:
+                if v is not None:
+                    errors.append(f"{t}.{field}: nessun flusso di tipo {d} referenziato, {field} deve essere null (nessuno zero dedotto: dichiarare un flusso con importo 0)")
+            elif v is None:
+                pass
+            else:
+                exp = sum(x["amount"] for x in groups[d])
+                if not _same(v, exp):
+                    errors.append(f"{t}.{field}: {v!r} diverso dalla somma dei flussi referenziati {exp!r}")
+        if p.get("opening") is None or p.get("inflows") is None or p.get("outflows") is None:
+            if closing is not None:
+                errors.append(f"{t}.closing: input mancanti, il saldo finale deve essere null (non 0)")
+            if status not in NO_DATA or not _text(p.get("reason")):
+                errors.append(f"{t}: input mancanti, richiesti uno stato tra {NO_DATA_LIST} e reason")
+        elif not inputs_ok:
+            pass
+        else:
+            if cur_ctx is None or (p.get("currency") or "").strip().upper() != cur_ctx:
+                errors.append(f"{t}.currency: la posizione netta si calcola solo nella valuta del contesto dichiarata dall'utente (closing null altrimenti)")
+            exp = p["opening"] + p["inflows"] - p["outflows"]
+            if closing is None or not _same(closing, exp):
+                errors.append(f"{t}.closing: {closing!r} diverso dal valore ricalcolato {exp!r} (saldo iniziale + incassi - pagamenti)")
+            want = {0: "IPOTESI", 1: "DICHIARATO", 2: "VERIFICATO"}[weakest]
+            if status != want:
+                errors.append(f"{t}.status: {status!r}, atteso {want} (lo stato della posizione è quello del suo input più debole; una previsione la rende IPOTESI)")
+        if status == "VERIFICATO" and closing is None:
+            errors.append(f"{t}: VERIFICATO richiede un saldo finale calcolato")
+
+    pk = doc.get("peak_need")
+    if pk is not None:
+        if not isinstance(pk, dict):
+            errors.append("peak_need: oggetto {value, status, reason} oppure assente")
+        else:
+            closes = [p.get("closing") for p in pos.values()]
+            curs = {(p.get("currency") or "").strip().upper() for p in pos.values()}
+            computable = bool(closes) and all(_num(c) for c in closes) and curs == {cur_ctx}
+            if computable:
+                exp = max(0.0, -min(closes))
+                if not _num(pk.get("value")) or not _same(pk["value"], exp):
+                    errors.append(f"peak_need.value: {pk.get('value')!r} diverso dal valore ricalcolato {exp!r} (massimo tra 0 e l'opposto del saldo finale minimo)")
+                if pk.get("status") not in USABLE:
+                    errors.append(f"peak_need.status: uno tra {', '.join(USABLE)}")
+                else:
+                    w = min(RANK[p["status"]] for p in pos.values() if p.get("status") in RANK)
+                    want = {0: "IPOTESI", 1: "DICHIARATO", 2: "VERIFICATO"}[w]
+                    if pk["status"] != want:
+                        errors.append(f"peak_need.status: {pk['status']!r}, atteso {want} (stato della posizione più debole)")
+            else:
+                if pk.get("value") is not None:
+                    errors.append("peak_need.value: posizioni non tutte calcolate o non omogenee, il valore deve essere null")
+                if pk.get("status") not in NO_DATA or not _text(pk.get("reason")):
+                    errors.append(f"peak_need: non calcolabile, richiesti uno stato tra {NO_DATA_LIST} e reason")
+
+    recs = _list(doc, "reconciliations", errors)
+    recon = _ids(recs, "reconciliations", "REC", errors)
+    for rid, rc in recon.items():
+        if not _text(rc.get("check")):
+            errors.append(f"{rid}.check: richiesto")
+        if rc.get("status") not in STATUSES:
+            errors.append(f"{rid}.status: {rc.get('status')!r} fuori dal vocabolario; stati ammessi: {STATUS_LIST}")
+        if rc.get("status") == "CONFLITTO_FONTI":
+            srcs = rc.get("sources")
+            good = [s for s in srcs if isinstance(s, dict) and _text(s.get("ref")) and _iso(s.get("date"))] if isinstance(srcs, list) else []
+            if len({s["ref"].strip().lower() for s in good}) < 2:
+                errors.append(f"{rid}.sources: CONFLITTO_FONTI richiede almeno due fonti documentali distinte, ciascuna con ref e date ISO")
+        else:
+            _source_ok(rc.get("source"), rc.get("status"), rid, errors)
+
+    gaps = _list(doc, "gaps", errors)
+    _ids(gaps, "gaps", "GAP", errors)
+    for g in gaps:
+        if isinstance(g, dict):
+            if g.get("status") not in STATUSES:
+                errors.append(f"gaps.{g.get('id')}.status: fuori dal vocabolario; stati ammessi: {STATUS_LIST}")
+            if not _text(g.get("item")) or not _text(g.get("closing_data")):
+                errors.append(f"gaps.{g.get('id')}: item e closing_data (il dato che chiude la lacuna) richiesti")
+
+    if outcome == "COMPLETO":
+        if not bal:
+            errors.append("outcome: COMPLETO richiede almeno un saldo di cassa registrato")
+        if not flw:
+            errors.append("outcome: COMPLETO richiede almeno un flusso registrato")
+        if not pos:
+            errors.append("outcome: COMPLETO richiede almeno una posizione netta calcolata")
+        for r in list(bal.values()) + list(flw.values()):
+            i = r["id"]
+            if r.get("status") != "VERIFICATO":
+                errors.append(f"outcome: COMPLETO richiede dati VERIFICATI con fonte esaminata, {i} è {r.get('status')} (una previsione è IPOTESI)")
+            if r.get("indicative"):
+                errors.append(f"outcome: COMPLETO incompatibile con importi indicativi ({i})")
+            if (r.get("currency") or "").strip().upper() != (cur_ctx or ""):
+                errors.append(f"outcome: COMPLETO incompatibile con valuta non omogenea o ignota ({i})")
+        for b in bal.values():
+            if b.get("account") is None:
+                errors.append(f"outcome: COMPLETO incompatibile con conto non indicato ({b['id']})")
+        for f in flw.values():
+            if f.get("period") is None:
+                errors.append(f"outcome: COMPLETO incompatibile con periodo non indicato ({f['id']})")
+        for p in pos.values():
+            if p.get("closing") is None or p.get("status") != "VERIFICATO":
+                errors.append(f"outcome: COMPLETO richiede posizioni calcolate e VERIFICATE ({p['id']}: {p.get('status')})")
+        for g in gaps:
+            if isinstance(g, dict) and g.get("status") in OPEN_GAP:
+                errors.append(f"outcome: COMPLETO incompatibile con lacune aperte ({g.get('id')}: {g.get('status')})")
+        for rc in recon.values():
+            if rc.get("status") in OPEN_GAP:
+                errors.append(f"outcome: COMPLETO incompatibile con riconciliazione non confermata ({rc['id']}: {rc.get('status')})")
+    if outcome == "BLOCCATO_DA_DATI":
+        for p in pos.values():
+            if p.get("closing") is not None:
+                errors.append(f"outcome: BLOCCATO_DA_DATI incompatibile con la posizione {p['id']} calcolata; con almeno una posizione calcolata l'esito è PARZIALE")
+    if cur_ctx is None:
+        for p in pos.values():
+            if p.get("closing") is not None:
+                errors.append(f"{p['id']}: valuta del contesto null, nessuna posizione si calcola in una valuta non dichiarata dall'utente")
+    return errors
+
+
+def main(argv):
+    if len(argv) != 2:
+        print("uso: validate_cash.py <scheda.json>", file=sys.stderr)
+        return 2
+    try:
+        with open(argv[1], encoding="utf-8") as fh:
+            doc = json.load(fh)
+    except (OSError, json.JSONDecodeError) as exc:
+        print(f"FAIL: {exc}")
+        return 1
+    errors = validate(doc)
+    for e in errors:
+        print("ERRORE:", e)
+    print("PASS" if not errors else f"FAIL: {len(errors)} errori")
+    return 1 if errors else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

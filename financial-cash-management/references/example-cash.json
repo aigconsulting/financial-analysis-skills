@@ -1,0 +1,95 @@
+{
+  "context": {
+    "subject": "Azienda demo SRL (dato sintetico)",
+    "currency": "EUR",
+    "period": "gennaio-febbraio 2026",
+    "perimeter": "bilancio d'esercizio individuale",
+    "horizon": {"start": "2026-01-01", "end": "2026-02-28"},
+    "as_of": "2026-01-05"
+  },
+  "outcome": "PARZIALE",
+  "outcome_reason": "Saldo del conto CAS-02 e pagamento FLW-05 non forniti; incassi previsti sono ipotesi; nessun saldo con fonte esaminata",
+  "balances": [
+    {
+      "id": "CAS-01",
+      "account": "Conto demo A",
+      "currency": "EUR",
+      "amount": 120000,
+      "balance_date": "2025-12-31",
+      "status": "DICHIARATO",
+      "reason": null,
+      "source": {"ref": "Messaggio utente demo del 2026-01-04 (dato sintetico)", "date": "2026-01-04", "examined": false}
+    },
+    {
+      "id": "CAS-02",
+      "account": "Conto demo B",
+      "currency": "EUR",
+      "amount": null,
+      "balance_date": null,
+      "status": "MANCANTE",
+      "reason": "Saldo e data non forniti dall'utente",
+      "source": null
+    }
+  ],
+  "flows": [
+    {
+      "id": "FLW-01", "direction": "incasso", "category": "CLIENTI", "description": "Incassi da clienti attesi a gennaio",
+      "period": "2026-01", "currency": "EUR", "amount": 90000, "due_date": "2026-01-31", "forecast": true,
+      "status": "IPOTESI", "reason": null, "source": null
+    },
+    {
+      "id": "FLW-02", "direction": "pagamento", "category": "FORNITORI", "description": "Pagamento fornitori in scadenza a gennaio",
+      "period": "2026-01", "currency": "EUR", "amount": 60000, "due_date": "2026-01-31", "forecast": false,
+      "status": "DICHIARATO", "reason": null,
+      "source": {"ref": "Messaggio utente demo del 2026-01-04 (dato sintetico)", "date": "2026-01-04", "examined": false}
+    },
+    {
+      "id": "FLW-03", "direction": "pagamento", "category": "FISCALE", "description": "Versamento fiscale periodico dichiarato dall'utente",
+      "period": "2026-01", "currency": "EUR", "amount": 15000, "due_date": "2026-01-16", "forecast": false,
+      "status": "DICHIARATO", "reason": null,
+      "source": {"ref": "Messaggio utente demo del 2026-01-04 (dato sintetico)", "date": "2026-01-04", "examined": false}
+    },
+    {
+      "id": "FLW-04", "direction": "incasso", "category": "CLIENTI", "description": "Incassi da clienti attesi a febbraio",
+      "period": "2026-02", "currency": "EUR", "amount": 50000, "due_date": "2026-02-28", "forecast": true,
+      "status": "IPOTESI", "reason": null, "source": null
+    },
+    {
+      "id": "FLW-05", "direction": "pagamento", "category": "FORNITORI", "description": "Pagamenti fornitori di febbraio",
+      "period": "2026-02", "currency": "EUR", "amount": null, "due_date": null, "forecast": false,
+      "status": "MANCANTE", "reason": "Importo e scadenza non forniti dall'utente", "source": null
+    }
+  ],
+  "positions": [
+    {
+      "id": "POS-01", "period": "2026-01", "currency": "EUR",
+      "opening_balance_id": "CAS-01", "opening_position_id": null, "flow_ids": ["FLW-01", "FLW-02", "FLW-03"],
+      "opening": 120000, "inflows": 90000, "outflows": 75000, "closing": 135000,
+      "status": "IPOTESI", "reason": "Include un incasso previsto (FLW-01, IPOTESI); il saldo di CAS-01 è solo dichiarato"
+    },
+    {
+      "id": "POS-02", "period": "2026-02", "currency": "EUR",
+      "opening_balance_id": null, "opening_position_id": "POS-01", "flow_ids": ["FLW-04", "FLW-05"],
+      "opening": 135000, "inflows": 50000, "outflows": null, "closing": null,
+      "status": "MANCANTE", "reason": "Pagamenti di febbraio (FLW-05) non forniti: la posizione non si calcola"
+    }
+  ],
+  "peak_need": {
+    "value": null,
+    "status": "MANCANTE",
+    "reason": "Posizione POS-02 non calcolata; il picco di fabbisogno richiede tutte le posizioni dell'orizzonte"
+  },
+  "reconciliations": [
+    {
+      "id": "REC-01",
+      "check": "Saldo dichiarato di CAS-01 coerente con l'estratto conto al 2025-12-31",
+      "status": "DA_CONFERMARE",
+      "note": "Estratto conto non fornito",
+      "source": null
+    }
+  ],
+  "gaps": [
+    {"id": "GAP-01", "item": "Saldo del conto CAS-02", "closing_data": "Saldo con data da estratto conto", "status": "MANCANTE"},
+    {"id": "GAP-02", "item": "Pagamenti fornitori di febbraio", "closing_data": "Elenco scadenze con importi e date", "status": "MANCANTE"}
+  ]
+}
