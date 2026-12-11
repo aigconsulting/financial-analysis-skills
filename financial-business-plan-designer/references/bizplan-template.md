@@ -1,0 +1,14 @@
+# Modello di output: scheda di piano economico finanziario
+
+Documento JSON validabile dalla radice del repo con `python3 scripts/validate_bizplan.py <file>` (vedi `example-bizplan.json`). Da affiancare in prosa:
+
+1. **Contesto** (`context`): `subject`, `currency` (codice a tre lettere), `perimeter` (ciascuno testo o `null`), `plan_start` e `plan_end` (`YYYY` o `YYYY-MM`, o `null`), `as_of` (data ISO). Mai segnaposti né valori dedotti. Un `null` esclude `COMPLETO`.
+2. **Esito**: `COMPLETO`, `PARZIALE`, `BLOCCATO_DA_DATI` o `BLOCCATO_DA_FONTI`, con `outcome_reason` se non `COMPLETO`.
+3. **Ipotesi** (`assumptions`): `ASM-nn`, `category` (`RICAVI_VOLUMI`, `RICAVI_PREZZI`, `COSTI_VARIABILI`, `COSTI_FISSI`, `CAPEX`, `AMMORTAMENTI`, `CAPITALE_CIRCOLANTE`, `FINANZIAMENTI`, `IMPOSTE`, `ALTRO` solo se dichiarato, oppure `null` con `reason`), `description` (testo breve, senza cifre), `kind` (`dato`, `ipotesi`, `obiettivo`), `period` (`YYYY`, `YYYY-MM` o `null`), `value` (numero o `null`), `unit` (testo o `null`; richiesta se `value` c'è), `indicative` (opzionale, `["value"]`), `status`, `reason`, `source`.
+4. **Voci** (`lines`): `LIN-nn`, `statement` (`CE`, `SP`, `RF`), `item` (CE: RICAVI, COSTI_VARIABILI, COSTI_FISSI, AMMORTAMENTI, ONERI_FINANZIARI, IMPOSTE, ALTRI_COMPONENTI, RISULTATO_NETTO; SP: ATTIVO_TOTALE, PASSIVO_TOTALE, PATRIMONIO_NETTO; RF: CASSA_INIZIALE, FLUSSO_NETTO, CASSA_FINALE), `description`, `period`, `currency`, `value` (o `null`), `forecast`, `status`, `reason`, `assumption_ids`, per i ricavi opzionali `volume_assumption_id` e `price_assumption_id`, `source`.
+5. **Riconciliazioni** (`reconciliations`): `REC-nn`, `kind` (`CE_RISULTATO`, `SP_QUADRATURA`, `RF_CASSA`), `period`, `line_ids`, `difference` (primo membro meno secondo membro, o `null`), `result` (`QUADRA`, `NON_QUADRA` o `null`), `status` (quello della voce più debole), `reason`.
+6. **Lacune e verifiche pendenti** (`gaps`): `GAP-nn`, `item`, `closing_data` (il dato che chiuderebbe la lacuna), `status`.
+
+Fonte: `{"ref", "date", "examined"}`; `CONFLITTO_FONTI` con `sources` (almeno due fonti documentali distinte, ciascuna con ref e data) e `value` `null`. Stati ammessi: VERIFICATO, DICHIARATO, DA_CONFERMARE, NON_VERIFICABILE, CONFLITTO_FONTI, IPOTESI, PROPOSTA, DECISIONE_APPROVATA, MANCANTE, NON_APPLICABILE.
+
+Regole di forma: dato mancante `null` (mai 0 né segnaposto); un obiettivo commerciale è solo `IPOTESI`/`PROPOSTA`; una voce di periodo successivo a `as_of` è previsione `IPOTESI`; ricavi con volumi e prezzi ricalcolati (volume × prezzo); riconciliazioni ricalcolate solo con voci note, non indicative, nella valuta del contesto e nello stesso periodo; `VERIFICATO` solo con fonte `examined: true` e datata; `DICHIARATO` con `source.ref`; `COMPLETO` solo alle condizioni elencate in SKILL.md; nessun campo `soglia`, `rating`, `garanzia`, `raccomandazione`, `consulenza`, `fattibilita`, `bancabilita`, `giudizio` e nessuna conclusione di merito nei testi.

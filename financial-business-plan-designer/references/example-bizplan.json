@@ -1,0 +1,151 @@
+{
+  "context": {
+    "subject": "Azienda demo SRL (dato sintetico)",
+    "currency": "EUR",
+    "perimeter": "bilancio d'esercizio individuale",
+    "plan_start": "2026",
+    "plan_end": "2027",
+    "as_of": "2026-01-05"
+  },
+  "outcome": "PARZIALE",
+  "outcome_reason": "Mancano ipotesi su CAPEX, ammortamenti, circolante e imposte del 2027, il flusso di cassa 2026 e tutto il 2027; i valori storici sono solo dichiarati in chat e le previsioni sono ipotesi",
+  "assumptions": [
+    {
+      "id": "ASM-01", "category": "RICAVI_VOLUMI", "description": "Unità vendute nel 2026", "kind": "ipotesi",
+      "period": "2026", "value": 1000, "unit": "unità", "status": "IPOTESI", "reason": null,
+      "source": {"ref": "Messaggio utente demo del 2026-01-04 (dato sintetico)", "date": "2026-01-04", "examined": false}
+    },
+    {
+      "id": "ASM-02", "category": "RICAVI_PREZZI", "description": "Prezzo medio di vendita nel 2026", "kind": "ipotesi",
+      "period": "2026", "value": 150, "unit": "EUR per unità", "status": "IPOTESI", "reason": null,
+      "source": {"ref": "Messaggio utente demo del 2026-01-04 (dato sintetico)", "date": "2026-01-04", "examined": false}
+    },
+    {
+      "id": "ASM-03", "category": "RICAVI_VOLUMI", "description": "Obiettivo commerciale di crescita dei volumi per il 2027", "kind": "obiettivo",
+      "period": "2027", "value": 20, "unit": "percentuale", "status": "IPOTESI", "reason": "Obiettivo commerciale dell'utente, non una previsione certa",
+      "source": {"ref": "Messaggio utente demo del 2026-01-04 (dato sintetico)", "date": "2026-01-04", "examined": false}
+    },
+    {
+      "id": "ASM-04", "category": "COSTI_VARIABILI", "description": "Costi variabili complessivi nel 2026", "kind": "ipotesi",
+      "period": "2026", "value": 60000, "unit": "EUR", "status": "IPOTESI", "reason": null,
+      "source": {"ref": "Messaggio utente demo del 2026-01-04 (dato sintetico)", "date": "2026-01-04", "examined": false}
+    },
+    {
+      "id": "ASM-05", "category": "COSTI_FISSI", "description": "Costi fissi complessivi nel 2026", "kind": "ipotesi",
+      "period": "2026", "value": 40000, "unit": "EUR", "status": "IPOTESI", "reason": null,
+      "source": {"ref": "Messaggio utente demo del 2026-01-04 (dato sintetico)", "date": "2026-01-04", "examined": false}
+    },
+    {
+      "id": "ASM-06", "category": "CAPEX", "description": "Investimenti previsti nel 2026", "kind": "ipotesi",
+      "period": "2026", "value": null, "unit": null, "status": "MANCANTE", "reason": "Importo degli investimenti non fornito dall'utente", "source": null
+    },
+    {
+      "id": "ASM-07", "category": "AMMORTAMENTI", "description": "Ammortamenti del 2026", "kind": "ipotesi",
+      "period": "2026", "value": 10000, "unit": "EUR", "status": "IPOTESI", "reason": null,
+      "source": {"ref": "Messaggio utente demo del 2026-01-04 (dato sintetico)", "date": "2026-01-04", "examined": false}
+    },
+    {
+      "id": "ASM-08", "category": "CAPITALE_CIRCOLANTE", "description": "Giorni di incasso dei crediti commerciali", "kind": "ipotesi",
+      "period": "2026", "value": null, "unit": null, "status": "MANCANTE", "reason": "Condizioni di incasso non fornite dall'utente", "source": null
+    },
+    {
+      "id": "ASM-09", "category": "FINANZIAMENTI", "description": "Nessun nuovo finanziamento nel periodo", "kind": "dato",
+      "period": null, "value": null, "unit": null, "status": "NON_APPLICABILE", "reason": "L'utente dichiara che non sono previsti nuovi finanziamenti; periodo non specificato",
+      "source": {"ref": "Messaggio utente demo del 2026-01-04 (dato sintetico)", "date": "2026-01-04", "examined": false}
+    },
+    {
+      "id": "ASM-10", "category": "IMPOSTE", "description": "Imposte sul reddito del 2026", "kind": "ipotesi",
+      "period": "2026", "value": 11000, "unit": "EUR", "status": "IPOTESI", "reason": null,
+      "source": {"ref": "Messaggio utente demo del 2026-01-04 (dato sintetico)", "date": "2026-01-04", "examined": false}
+    }
+  ],
+  "lines": [
+    {
+      "id": "LIN-01", "statement": "CE", "item": "RICAVI", "description": "Ricavi 2026 da volumi per prezzi",
+      "period": "2026", "currency": "EUR", "value": 150000, "forecast": true, "status": "IPOTESI", "reason": null,
+      "assumption_ids": ["ASM-01", "ASM-02"], "volume_assumption_id": "ASM-01", "price_assumption_id": "ASM-02", "source": null
+    },
+    {
+      "id": "LIN-02", "statement": "CE", "item": "COSTI_VARIABILI", "description": "Costi variabili 2026",
+      "period": "2026", "currency": "EUR", "value": 60000, "forecast": true, "status": "IPOTESI", "reason": null,
+      "assumption_ids": ["ASM-04"], "source": null
+    },
+    {
+      "id": "LIN-03", "statement": "CE", "item": "COSTI_FISSI", "description": "Costi fissi 2026",
+      "period": "2026", "currency": "EUR", "value": 40000, "forecast": true, "status": "IPOTESI", "reason": null,
+      "assumption_ids": ["ASM-05"], "source": null
+    },
+    {
+      "id": "LIN-04", "statement": "CE", "item": "AMMORTAMENTI", "description": "Ammortamenti 2026",
+      "period": "2026", "currency": "EUR", "value": 10000, "forecast": true, "status": "IPOTESI", "reason": null,
+      "assumption_ids": ["ASM-07"], "source": null
+    },
+    {
+      "id": "LIN-05", "statement": "CE", "item": "ONERI_FINANZIARI", "description": "Oneri finanziari 2026",
+      "period": "2026", "currency": "EUR", "value": 3000, "forecast": true, "status": "IPOTESI", "reason": "Importo indicato dall'utente senza ipotesi di dettaglio",
+      "assumption_ids": [], "source": {"ref": "Messaggio utente demo del 2026-01-04 (dato sintetico)", "date": "2026-01-04", "examined": false}
+    },
+    {
+      "id": "LIN-06", "statement": "CE", "item": "IMPOSTE", "description": "Imposte 2026",
+      "period": "2026", "currency": "EUR", "value": 11000, "forecast": true, "status": "IPOTESI", "reason": null,
+      "assumption_ids": ["ASM-10"], "source": null
+    },
+    {
+      "id": "LIN-07", "statement": "CE", "item": "RISULTATO_NETTO", "description": "Risultato netto 2026 indicato dall'utente",
+      "period": "2026", "currency": "EUR", "value": 26000, "forecast": true, "status": "IPOTESI", "reason": null,
+      "assumption_ids": [], "source": {"ref": "Messaggio utente demo del 2026-01-04 (dato sintetico)", "date": "2026-01-04", "examined": false}
+    },
+    {
+      "id": "LIN-08", "statement": "SP", "item": "ATTIVO_TOTALE", "description": "Totale attivo al 2025",
+      "period": "2025", "currency": "EUR", "value": 500000, "forecast": false, "status": "DICHIARATO", "reason": null,
+      "source": {"ref": "Messaggio utente demo del 2026-01-04 (dato sintetico)", "date": "2026-01-04", "examined": false}
+    },
+    {
+      "id": "LIN-09", "statement": "SP", "item": "PASSIVO_TOTALE", "description": "Totale passivo al 2025, patrimonio netto escluso",
+      "period": "2025", "currency": "EUR", "value": 320000, "forecast": false, "status": "DICHIARATO", "reason": null,
+      "source": {"ref": "Messaggio utente demo del 2026-01-04 (dato sintetico)", "date": "2026-01-04", "examined": false}
+    },
+    {
+      "id": "LIN-10", "statement": "SP", "item": "PATRIMONIO_NETTO", "description": "Patrimonio netto al 2025",
+      "period": "2025", "currency": "EUR", "value": 180000, "forecast": false, "status": "DICHIARATO", "reason": null,
+      "source": {"ref": "Messaggio utente demo del 2026-01-04 (dato sintetico)", "date": "2026-01-04", "examined": false}
+    },
+    {
+      "id": "LIN-11", "statement": "RF", "item": "CASSA_INIZIALE", "description": "Cassa a inizio 2026",
+      "period": "2026", "currency": "EUR", "value": 30000, "forecast": true, "status": "IPOTESI", "reason": null,
+      "assumption_ids": [], "source": {"ref": "Messaggio utente demo del 2026-01-04 (dato sintetico)", "date": "2026-01-04", "examined": false}
+    },
+    {
+      "id": "LIN-12", "statement": "RF", "item": "FLUSSO_NETTO", "description": "Flusso di cassa netto 2026",
+      "period": "2026", "currency": "EUR", "value": null, "forecast": true, "status": "MANCANTE",
+      "reason": "Investimenti e circolante non forniti: il flusso non si ricava dal solo risultato", "assumption_ids": ["ASM-06", "ASM-08"], "source": null
+    },
+    {
+      "id": "LIN-13", "statement": "RF", "item": "CASSA_FINALE", "description": "Cassa a fine 2026",
+      "period": "2026", "currency": "EUR", "value": null, "forecast": true, "status": "MANCANTE",
+      "reason": "Flusso di cassa 2026 non calcolabile", "assumption_ids": [], "source": null
+    }
+  ],
+  "reconciliations": [
+    {
+      "id": "REC-01", "kind": "CE_RISULTATO", "period": "2026",
+      "line_ids": ["LIN-01", "LIN-02", "LIN-03", "LIN-04", "LIN-05", "LIN-06", "LIN-07"],
+      "difference": 0, "result": "QUADRA", "status": "IPOTESI", "reason": null
+    },
+    {
+      "id": "REC-02", "kind": "SP_QUADRATURA", "period": "2025",
+      "line_ids": ["LIN-08", "LIN-09", "LIN-10"],
+      "difference": 0, "result": "QUADRA", "status": "DICHIARATO", "reason": null
+    },
+    {
+      "id": "REC-03", "kind": "RF_CASSA", "period": "2026",
+      "line_ids": ["LIN-11", "LIN-12", "LIN-13"],
+      "difference": null, "result": null, "status": "MANCANTE", "reason": "Flusso netto e cassa finale 2026 non disponibili"
+    }
+  ],
+  "gaps": [
+    {"id": "GAP-01", "item": "Investimenti (CAPEX) del 2026", "closing_data": "Importo e data degli investimenti, con piano di ammortamento", "status": "MANCANTE"},
+    {"id": "GAP-02", "item": "Condizioni di incasso e pagamento (capitale circolante)", "closing_data": "Giorni medi di incasso dei clienti e di pagamento dei fornitori", "status": "MANCANTE"},
+    {"id": "GAP-03", "item": "Bilancio 2025 non esaminato", "closing_data": "Bilancio d'esercizio 2025 datato, per rendere VERIFICATE le voci storiche", "status": "DA_CONFERMARE"}
+  ]
+}
