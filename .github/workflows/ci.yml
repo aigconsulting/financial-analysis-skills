@@ -17,6 +17,10 @@ jobs:
         run: python3 scripts/validate_debt.py financial-debt-sustainability/references/example-debt.json
       - name: Validazione della scheda di liquidità di esempio
         run: python3 scripts/validate_cash.py financial-cash-management/references/example-cash.json
+      - name: Validazione del piano economico finanziario di esempio
+        run: python3 scripts/validate_bizplan.py financial-business-plan-designer/references/example-bizplan.json
+      - name: Validazione della scheda di revisione prestazioni di esempio
+        run: python3 scripts/validate_performance.py financial-performance-reviewer/references/example-performance.json
       - name: Vocabolario di stati (skills-core, commit fissato)
         uses: actions/checkout@v4
         with:
