@@ -524,10 +524,10 @@ def validate(doc):
         if cur_val is not None and ref_val is not None and homogeneous_ok and ref_rank is not None:
             if _num(c.get("delta")):
                 results.append(t)
-            delta = cur_val - ref_val
-            direction = "UGUALE" if abs(delta) <= TOL else ("SUPERIORE" if delta > 0 else "INFERIORE")
-            if not _num(c.get("delta")) or not _same(c["delta"], delta):
-                errors.append(f"{t}.delta: {c.get('delta')!r} diverso dal valore ricalcolato {delta!r} (indicatore meno riferimento)")
+            diff = delta(cur_val, ref_val)
+            direction = "UGUALE" if abs(diff) <= TOL else ("SUPERIORE" if diff > 0 else "INFERIORE")
+            if not _num(c.get("delta")) or not _same(c["delta"], diff):
+                errors.append(f"{t}.delta: {c.get('delta')!r} diverso dal valore ricalcolato {diff!r} (indicatore meno riferimento; motore: delta)")
             if c.get("direction") != direction:
                 errors.append(f"{t}.direction: {c.get('direction')!r}, atteso {direction}")
             want = RANK_NAME[min(cur_rank, ref_rank)]

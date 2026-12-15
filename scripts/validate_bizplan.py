@@ -20,10 +20,12 @@ import sys
 from datetime import date
 
 try:
+    from scripts.indicators import product, signed_sum
     from scripts import common
 except ImportError:  # esecuzione diretta
     import os
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from indicators import product, signed_sum
     import common
 
 STATUSES = (
@@ -335,7 +337,7 @@ def validate(doc):
                             errors.append(f"{t}.assumption_ids: deve includere {x}")
                     if _usable_asm(av) and _usable_asm(ap):
                         results.append(t)
-                        exp = av["value"] * ap["value"]
+                        exp = product(av["value"], ap["value"])
                         if not _num(ln.get("value")) or not _same(ln["value"], exp):
                             errors.append(f"{t}.value: {ln.get('value')!r} diverso da volume x prezzo ricalcolato {exp!r} ({vol} x {pri})")
                     elif ln.get("value") is not None:
@@ -425,12 +427,15 @@ def validate(doc):
             results.append(t)
             v = {i: ln["value"] for i, ln in by_item.items()}
             if rk == "CE_RISULTATO":
-                diff = (v["RICAVI"] - v["COSTI_VARIABILI"] - v["COSTI_FISSI"] - v["AMMORTAMENTI"] - v["ONERI_FINANZIARI"]
-                        - v["IMPOSTE"] + v.get("ALTRI_COMPONENTI", 0)) - v["RISULTATO_NETTO"]
+                terms = [(1, v["RICAVI"])] + [(-1, v[k]) for k in ("COSTI_VARIABILI", "COSTI_FISSI", "AMMORTAMENTI",
+                                                                   "ONERI_FINANZIARI", "IMPOSTE", "RISULTATO_NETTO")]
+                if "ALTRI_COMPONENTI" in v:
+                    terms.append((1, v["ALTRI_COMPONENTI"]))
+                diff = signed_sum(terms)
             elif rk == "SP_QUADRATURA":
-                diff = v["ATTIVO_TOTALE"] - (v["PASSIVO_TOTALE"] + v["PATRIMONIO_NETTO"])
+                diff = signed_sum([(1, v["ATTIVO_TOTALE"]), (-1, v["PASSIVO_TOTALE"]), (-1, v["PATRIMONIO_NETTO"])])
             else:
-                diff = (v["CASSA_INIZIALE"] + v["FLUSSO_NETTO"]) - v["CASSA_FINALE"]
+                diff = signed_sum([(1, v["CASSA_INIZIALE"]), (1, v["FLUSSO_NETTO"]), (-1, v["CASSA_FINALE"])])
             if not _num(rc.get("difference")) or not _same(rc["difference"], diff):
                 errors.append(f"{t}.difference: {rc.get('difference')!r} diverso dal valore ricalcolato {diff!r}")
             exp_res = "QUADRA" if abs(diff) <= TOL else "NON_QUADRA"

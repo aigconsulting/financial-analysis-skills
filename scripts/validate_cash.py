@@ -20,10 +20,12 @@ import sys
 from datetime import date
 
 try:
+    from scripts.indicators import total, net_position
     from scripts import common
 except ImportError:  # esecuzione diretta
     import os
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from indicators import total, net_position
     import common
 
 STATUSES = (
@@ -412,7 +414,7 @@ def validate(doc):
             elif v is None:
                 pass
             else:
-                exp = sum(x["amount"] for x in groups[d])
+                exp = total(x["amount"] for x in groups[d])
                 if not _same(v, exp):
                     errors.append(f"{t}.{field}: {v!r} diverso dalla somma dei flussi referenziati {exp!r}")
         if p.get("opening") is None or p.get("inflows") is None or p.get("outflows") is None:
@@ -429,7 +431,7 @@ def validate(doc):
         else:
             if cur_ctx is None or (p.get("currency") or "").strip().upper() != cur_ctx:
                 errors.append(f"{t}.currency: la posizione netta si calcola solo nella valuta del contesto dichiarata dall'utente (closing null altrimenti)")
-            exp = p["opening"] + p["inflows"] - p["outflows"]
+            exp = net_position(p["opening"], p["inflows"], p["outflows"])
             if closing is None or not _same(closing, exp):
                 errors.append(f"{t}.closing: {closing!r} diverso dal valore ricalcolato {exp!r} (saldo iniziale + incassi - pagamenti)")
             if psc is not None:
