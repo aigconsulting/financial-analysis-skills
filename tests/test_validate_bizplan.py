@@ -216,7 +216,7 @@ class ValidateBizplan(unittest.TestCase):
 
     def test_approved_decision_needs_reference(self):
         a = sample(); x = by(a, "assumptions", "ASM-01"); x["status"] = "DECISIONE_APPROVATA"; x["source"] = None
-        self.bad(a, "DECISIONE_APPROVATA richiede il riferimento")
+        self.bad(a, "DECISIONE_APPROVATA richiede ref e date ISO")
         x["source"] = dict(MSG)
         self.assertEqual(validate(a), [])
 

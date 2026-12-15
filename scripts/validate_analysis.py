@@ -99,7 +99,8 @@ def validate(doc):
         if not _text(ctx.get(f)):
             errors.append(f"context.{f}: richiesto (valuta, periodo e perimetro omogenei)")
     if not _iso(ctx.get("as_of")):
-        errors.append("context.as_of: data ISO richiesta")
+        errors.append("context.as_of: data ISO richiesta (data del messaggio dell'utente)")
+    as_of = ctx.get("as_of") if _iso(ctx.get("as_of")) else None
 
     results = []
     recons = doc.get("reconciliations", [])
@@ -115,6 +116,11 @@ def validate(doc):
         recon_by_id[rid] = rc
         if rc.get("status") not in STATUSES:
             errors.append(f"{rid}.status: fuori dal vocabolario comune")
+        elif rc.get("status") == "CONFLITTO_FONTI":
+            common.conflict_ok(rc, rid, errors)
+        else:
+            common.source_ok(rc.get("source"), rc.get("status"), rid, errors, as_of,
+                             _text(rc.get("note")) or _text(rc.get("reason")))
         vals = [rc.get(k) for k in ("assets", "liabilities", "equity")]
         if all(_num(v) for v in vals):
             results.append(rid)
@@ -152,10 +158,10 @@ def validate(doc):
             errors.append(f"{tag}.status: fuori dal vocabolario comune")
         if value is not None and not _num(value):
             errors.append(f"{tag}.value: numero finito oppure null")
-        src = ind.get("source")
-        has_src = isinstance(src, dict) and _text(src.get("ref")) and _iso(src.get("date"))
-        if status in ("VERIFICATO", "DICHIARATO") and not has_src:
-            errors.append(f"{tag}.source: ref e date ISO richiesti per uno stato {status}")
+        if status == "CONFLITTO_FONTI":
+            common.conflict_ok(ind, tag, errors)
+        else:
+            common.source_ok(ind.get("source"), status, tag, errors, as_of, _text(ind.get("reason")))
 
         computable, expected = _expected(ind, errors, tag)
         if computable and (expected is not None or status == "NON_APPLICABILE"):

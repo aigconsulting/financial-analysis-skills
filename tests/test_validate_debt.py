@@ -70,9 +70,9 @@ class ValidateDebt(unittest.TestCase):
 
     def test_verified_needs_examined_dated_source(self):
         a = sample(); ind(a, "IND-02")["source"]["examined"] = False
-        self.bad(a, "fonte esaminata e datata")
+        self.bad(a, "esaminato e datato")
         a = sample(); ind(a, "IND-02")["source"]["date"] = "n.d."
-        self.bad(a, "fonte esaminata e datata")
+        self.bad(a, "esaminato e datato")
 
     def test_declared_needs_source_ref(self):
         a = sample(); ind(a, "IND-01")["source"] = None

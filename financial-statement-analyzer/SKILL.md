@@ -34,6 +34,16 @@ Un **risultato** è un valore calcolato con il motore del repo (`scripts/indicat
 
 **Condizioni proprie per `COMPLETO`.** Almeno un indicatore o una riconciliazione calcolati; ogni indicatore e riconciliazione `VERIFICATO` (o `NON_APPLICABILE`); nessun indicatore solo dichiarato.
 
+## Fonti e documenti
+Sezione comune alle cinque skill del repo, applicata da `scripts/common.py` (`source_ok`, `conflict_ok`).
+
+- `as_of` è la data di riferimento della scheda: la data del messaggio dell'utente (la data della conversazione se il messaggio non è datato). La data a cui si riferiscono i dati (chiusura di bilancio, saldo, scadenziario) sta nei record (`period`, `balance_date`, `maturity`...) e non sostituisce `as_of`.
+- `VERIFICATO` solo per un documento presente nella conversazione (incollato o allegato e leggibile), esaminato in questa sessione e datato: `source` = `{ref, date, examined: true}` con la data del documento, mai successiva ad `as_of` (il validatore rifiuta `VERIFICATO` con un documento datato dopo la data di riferimento: non si esamina un documento che non esiste ancora). Un documento presente ma senza data resta `DICHIARATO` con `examined: true`, `date` `null` e motivo.
+- Documento citato ma non fornito («come da estratto che ti ho mandato», «allegato» assente, «ti incollo» seguito da una sintesi in prosa scritta dall'utente): il dato riportato è `DICHIARATO` con riferimento al messaggio, `examined: false`, escluso da `VERIFICATO`; se il documento non ha data nota, `source.date` è `null` e il record ha `reason`. Il documento va tra le lacune. Non si usa `DA_CONFERMARE` per questo caso.
+- Dichiarazione in chat: `DICHIARATO`, `source` = `{ref: "messaggio utente del <data>", date: <data del messaggio>, examined: false}`; mai `VERIFICATO`, nemmeno se plausibile o ripetuta, né se l'utente dice che un terzo l'ha verificata.
+- `CONFLITTO_FONTI` solo con almeno due fonti distinte, ciascuna con `ref` e data, in `sources` (con `amount`, l'importo che riporta, dove serve); il valore resta `null` e nessuna fonte prevale. Una differenza dentro un'unica fonte (es. una quadratura che non chiude) è `DA_CONFERMARE`.
+- `DECISIONE_APPROVATA` solo con `source.ref` e `source.date` dell'atto o del messaggio con cui il titolare approva; uno stato non si eleva per inferenza.
+
 ## Output
 Analisi strutturata come in [analysis-template.md](references/analysis-template.md), con esempio sintetico in [example-analysis.json](references/example-analysis.json). Casi di prova: [test-cases.md](references/test-cases.md).
 

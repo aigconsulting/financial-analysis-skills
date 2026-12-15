@@ -2,7 +2,7 @@
 
 Documento JSON validabile con `python3 scripts/validate_analysis.py <file>` (vedi `example-analysis.json`). Da affiancare in prosa:
 
-1. **Contesto**: soggetto, valuta, periodo, perimetro, data di riferimento.
+1. **Contesto**: soggetto, valuta, periodo, perimetro, `as_of` (data ISO del messaggio dell'utente: data di riferimento della scheda, non la data dei dati).
 2. **Esito** (`outcome`, `outcome_reason` se non `COMPLETO`): secondo la sezione Esiti di SKILL.md, uguale in tutte le skill del repo. `BLOCCATO_DA_DATI` senza alcun risultato calcolato; `BLOCCATO_DA_FONTI` senza risultati e con un dato essenziale in `CONFLITTO_FONTI`; `PARZIALE` con almeno un risultato e lacune aperte; `COMPLETO` con almeno un risultato e tutti i dati essenziali `VERIFICATO` (o `NON_APPLICABILE` dichiarato). Un valore solo dichiarato non è un risultato.
 3. **Riconciliazioni**: quadratura attivo = passivo + patrimonio netto; riconciliazione dell'EBITDA. Ognuna con stato (sigle del [vocabolario comune](https://github.com/aigconsulting/skills-core/blob/main/status-vocabulary.md)) e nota se c'è una differenza.
 4. **Indicatori**: ID `XX-nn`, nome, tipo (`ratio`, `days`, `amount`), periodo, unità, formula, input con etichette, valore, stato, fonte con data, motivo se non calcolabile.

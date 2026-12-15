@@ -136,23 +136,16 @@ def _sources_ok(rec, tag, errors):
         errors.append(f"{tag}.sources: CONFLITTO_FONTI richiede almeno due fonti documentali distinte, ciascuna con ref e date ISO")
 
 
-def _source_ok(src, status, tag, errors):
-    ok_ref = isinstance(src, dict) and _text(src.get("ref"))
-    if status == "VERIFICATO":
-        if not (ok_ref and _iso(src.get("date")) and src.get("examined") is True):
-            errors.append(f"{tag}.source: VERIFICATO richiede ref, date ISO ed examined=true (fonte esaminata e datata); "
-                          "altrimenti usare DICHIARATO. Stati ammessi: " + STATUS_LIST)
-    elif status in ("DICHIARATO", "DECISIONE_APPROVATA"):
-        if not ok_ref:
-            errors.append(f"{tag}.source: {status} richiede il riferimento alla fonte (source.ref, messaggio e data). Stati ammessi: " + STATUS_LIST)
-        elif src.get("date") is not None and not _iso(src.get("date")):
-            errors.append(f"{tag}.source.date: data ISO oppure null")
-    elif status == "NON_APPLICABILE":
-        if not ok_ref:
-            errors.append(f"{tag}.source: NON_APPLICABILE richiede il riferimento (messaggio) in cui l'utente lo dichiara")
+def _source_ok(src, status, tag, errors, as_of=None, rec=None):
+    """Regole comuni (scripts/common.py): VERIFICATO con documento esaminato e datato non dopo as_of; DICHIARATO con ref
+    (data null ammessa con motivo); DECISIONE_APPROVATA con ref e data dell'atto di approvazione."""
+    reason_ok = rec is None or _text(rec.get("reason")) or _text(rec.get("note"))
+    common.source_ok(src, status, tag, errors, as_of, reason_ok)
+    if status == "NON_APPLICABILE" and not (isinstance(src, dict) and _text(src.get("ref"))):
+        errors.append(f"{tag}.source: NON_APPLICABILE richiede il riferimento (messaggio) in cui l'utente lo dichiara")
 
 
-def _value_record(rec, tag, errors):
+def _value_record(rec, tag, errors, as_of=None):
     """Controlli comuni a ipotesi e voci: stato, valore null, indicativo, fonte. Restituisce True se value è null."""
     status = rec.get("status")
     if status not in STATUSES:
@@ -181,7 +174,7 @@ def _value_record(rec, tag, errors):
     if status == "CONFLITTO_FONTI":
         _sources_ok(rec, tag, errors)
     else:
-        _source_ok(rec.get("source"), status, tag, errors)
+        _source_ok(rec.get("source"), status, tag, errors, as_of, rec)
     return v is None
 
 
@@ -246,7 +239,8 @@ def validate(doc):
     if _period(ctx.get("plan_start")) and _period(ctx.get("plan_end")) and _start(ctx["plan_start"]) > _start(ctx["plan_end"]):
         errors.append("context: plan_start successivo a plan_end")
     if not _iso(ctx.get("as_of")):
-        errors.append("context.as_of: data ISO richiesta")
+        errors.append("context.as_of: data ISO richiesta (data del messaggio dell'utente)")
+    as_of = ctx.get("as_of") if _iso(ctx.get("as_of")) else None
     ctx_unknown = [f for f in ("subject", "currency", "plan_start", "plan_end") if ctx.get(f) is None]
     perimeter_unknown = per is None or (isinstance(per, str) and per.strip().lower() in UNKNOWN_PERIMETER)
     cur_ctx = cur_raw.strip().upper() if _text(cur_raw) else None
@@ -292,7 +286,7 @@ def validate(doc):
                 errors.append(f"{t}.unit: valuta del contesto null, la valuta {unit.strip()} non si deduce; l'utente deve dichiararla (poi context.currency)")
             elif unit.strip() != cur_ctx and not _text(a.get("reason")):
                 errors.append(f"{t}.reason: valuta {unit.strip()} diversa dal contesto, motivo richiesto (non omogenea)")
-        _value_record(a, t, errors)
+        _value_record(a, t, errors, as_of)
 
     # voci di piano
     lines = _ids(_list(doc, "lines", errors), "lines", "LIN", errors)
@@ -367,7 +361,7 @@ def validate(doc):
                 errors.append(f"{t}: voce duplicata per {st}/{item}/{ln['period']} (già {keys[k]})")
             else:
                 keys[k] = t
-        _value_record(ln, t, errors)
+        _value_record(ln, t, errors, as_of)
 
     # riconciliazioni (ricalcolate)
     recon = _ids(_list(doc, "reconciliations", errors), "reconciliations", "REC", errors)

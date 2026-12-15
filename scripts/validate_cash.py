@@ -111,20 +111,14 @@ def _source_amounts(srcs, tag, errors):
         errors.append(f"{tag}.sources: gli importi riportati dalle fonti coincidono, non c'è conflitto")
 
 
-def _source_ok(src, status, tag, errors):
-    ok_ref = isinstance(src, dict) and _text(src.get("ref"))
-    if status == "VERIFICATO":
-        if not (ok_ref and _iso(src.get("date")) and src.get("examined") is True):
-            errors.append(f"{tag}.source: VERIFICATO richiede ref, date ISO ed examined=true (fonte esaminata e datata); "
-                          "altrimenti usare DICHIARATO. Stati ammessi: " + STATUS_LIST)
-    elif status == "DICHIARATO":
-        if not ok_ref:
-            errors.append(f"{tag}.source: DICHIARATO richiede il riferimento alla fonte (source.ref, messaggio e data). Stati ammessi: " + STATUS_LIST)
-        elif src.get("date") is not None and not _iso(src.get("date")):
-            errors.append(f"{tag}.source.date: data ISO oppure null")
+def _source_ok(src, status, tag, errors, as_of=None, rec=None):
+    """Regole comuni (scripts/common.py): VERIFICATO con documento esaminato e datato non dopo as_of; DICHIARATO con ref
+    (data null ammessa con motivo); DECISIONE_APPROVATA con ref e data dell'atto di approvazione."""
+    reason_ok = rec is None or _text(rec.get("reason")) or _text(rec.get("note"))
+    common.source_ok(src, status, tag, errors, as_of, reason_ok)
 
 
-def _record(rec, tag, nullable, errors, optional=()):
+def _record(rec, tag, nullable, errors, optional=(), as_of=None):
     """Controlli comuni a saldi e flussi. Restituisce True se ci sono null."""
     status = rec.get("status")
     if status not in STATUSES:
@@ -162,7 +156,7 @@ def _record(rec, tag, nullable, errors, optional=()):
             errors.append(f"{tag}.sources: CONFLITTO_FONTI richiede almeno due fonti documentali distinte, ciascuna con ref e date ISO")
         _source_amounts(srcs, tag, errors)
     else:
-        _source_ok(rec.get("source"), status, tag, errors)
+        _source_ok(rec.get("source"), status, tag, errors, as_of, rec)
     return has_null
 
 
@@ -220,7 +214,8 @@ def validate(doc):
     elif hz["start"] and hz["end"] and hz["start"] > hz["end"]:
         errors.append("context.horizon: start successivo a end")
     if not _iso(ctx.get("as_of")):
-        errors.append("context.as_of: data ISO richiesta")
+        errors.append("context.as_of: data ISO richiesta (data del messaggio dell'utente)")
+    as_of = ctx.get("as_of") if _iso(ctx.get("as_of")) else None
     ctx_unknown = [f for f in ("subject", "currency", "period") if ctx.get(f) is None]
     ctx_unknown += [f"horizon.{k}" for k in ("start", "end") if hz.get(k) is None]
     perimeter_unknown = per is None or (isinstance(per, str) and per.strip().lower() in UNKNOWN_PERIMETER)
@@ -263,7 +258,10 @@ def validate(doc):
                 errors.append(f"{t}.reason: saldo previsto, motivo richiesto (previsione, non saldo)")
         elif future:
             errors.append(f"{t}.balance_date: un saldo non può essere successivo alla data di riferimento; una cassa futura si registra come previsione (forecast true, stato IPOTESI o DA_CONFERMARE)")
-        _record(b, t, ("amount", "balance_date"), errors)
+        # saldo senza data: registrabile (anche DICHIARATO, con motivo), ma non entra in nessun calcolo
+        if b.get("balance_date") is None and not _text(b.get("reason")):
+            errors.append(f"{t}.reason: saldo senza data (balance_date null), motivo richiesto; non entra nei calcoli")
+        _record(b, t, ("amount",), errors, optional=("balance_date",), as_of=as_of)
 
     # incassi e pagamenti attesi
     flows = _list(doc, "flows", errors)
@@ -312,9 +310,9 @@ def validate(doc):
             errors.append(f"{t}.due_date: fuori dall'orizzonte {hz['start']} / {hz['end']}")
         # scadenza: due_date null ammesso se il flusso è assegnato a un periodo dichiarato (nessun giorno inventato)
         if f.get("period") is None:
-            _record(f, t, ("amount", "due_date"), errors)
+            _record(f, t, ("amount", "due_date"), errors, as_of=as_of)
         else:
-            _record(f, t, ("amount",), errors, optional=("due_date",))
+            _record(f, t, ("amount",), errors, optional=("due_date",), as_of=as_of)
 
     # posizione netta per periodo
     poss = _list(doc, "positions", errors)
@@ -355,6 +353,9 @@ def validate(doc):
                     inputs_ok = False
                 elif not _usable(src):
                     errors.append(f"{t}: saldo {ob} non utilizzabile (importo null, indicativo o stato non ammesso); la posizione non si calcola, opening null")
+                    inputs_ok = False
+                elif src.get("balance_date") is None:
+                    errors.append(f"{t}: saldo {ob} senza data (balance_date null): non apre una posizione, opening null")
                     inputs_ok = False
                 elif (src.get("currency") or "").strip().upper() != (cur_ctx or ""):
                     errors.append(f"{t}: saldo {ob} in valuta non omogenea o ignota; opening null")
@@ -479,7 +480,7 @@ def validate(doc):
                 errors.append(f"{rid}.sources: CONFLITTO_FONTI richiede almeno due fonti documentali distinte, ciascuna con ref e date ISO")
             _source_amounts(srcs, rid, errors)
         else:
-            _source_ok(rc.get("source"), rc.get("status"), rid, errors)
+            _source_ok(rc.get("source"), rc.get("status"), rid, errors, as_of, rc)
 
     gaps = _list(doc, "gaps", errors)
     _ids(gaps, "gaps", "GAP", errors)

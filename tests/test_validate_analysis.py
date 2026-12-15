@@ -59,8 +59,11 @@ class ValidateAnalysis(unittest.TestCase):
     def test_balance_sheet_must_balance(self):
         a = sample(); a["reconciliations"][0]["assets"] = 1100000
         self.bad(a, "diverso da passivo")
-        a["reconciliations"][0]["status"] = "CONFLITTO_FONTI"; a["reconciliations"][0]["note"] = "Differenza di 100000 da indagare"
+        a["reconciliations"][0]["status"] = "DA_CONFERMARE"; a["reconciliations"][0]["note"] = "Differenza di 100000 da indagare"
         self.assertEqual(validate(a), [])
+        # CONFLITTO_FONTI solo con due fonti distinte: una quadratura che non chiude in un'unica fonte è DA_CONFERMARE
+        a["reconciliations"][0]["status"] = "CONFLITTO_FONTI"
+        self.bad(a, "almeno due fonti documentali distinte")
 
     def test_no_thresholds_or_ratings(self):
         for key in ("soglia", "threshold", "rating", "giudizio_creditizio"):
@@ -69,7 +72,11 @@ class ValidateAnalysis(unittest.TestCase):
 
     def test_verified_needs_dated_source(self):
         a = sample(); ind(a, "IND-01")["source"]["date"] = "n.d."
-        self.bad(a, "ref e date ISO")
+        self.bad(a, "esaminato e datato")
+        a = sample(); ind(a, "IND-01")["source"]["examined"] = False
+        self.bad(a, "esaminato e datato")
+        a = sample(); ind(a, "IND-01")["source"]["date"] = "2026-03-02"  # dopo as_of
+        self.bad(a, "dopo la data di riferimento")
 
     def test_value_without_inputs_must_be_declared(self):
         a = sample(); i = ind(a, "IND-02"); i["inputs"] = None; i["status"] = "VERIFICATO"

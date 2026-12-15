@@ -90,21 +90,14 @@ def _walk(node, path, errors):
             errors.append(f"{path}: formula non ammessa (nessun giudizio 'sostenibile garantito')")
 
 
-def _source_ok(src, status, tag, errors):
-    """VERIFICATO: ref + data ISO + examined true. DICHIARATO: ref."""
-    ok_ref = isinstance(src, dict) and _text(src.get("ref"))
-    if status == "VERIFICATO":
-        if not (ok_ref and _iso(src.get("date")) and src.get("examined") is True):
-            errors.append(f"{tag}.source: VERIFICATO richiede ref, date ISO ed examined=true (fonte esaminata e datata); "
-                          "altrimenti usare DICHIARATO. Stati ammessi: " + STATUS_LIST)
-    elif status == "DICHIARATO":
-        if not ok_ref:
-            errors.append(f"{tag}.source: DICHIARATO richiede il riferimento alla fonte (source.ref). Stati ammessi: " + STATUS_LIST)
-        elif src.get("date") is not None and not _iso(src.get("date")):
-            errors.append(f"{tag}.source.date: data ISO oppure null")
+def _source_ok(src, status, tag, errors, as_of=None, rec=None):
+    """Regole comuni (scripts/common.py): VERIFICATO con documento esaminato e datato non dopo as_of; DICHIARATO con ref
+    (data null ammessa con motivo); DECISIONE_APPROVATA con ref e data dell'atto di approvazione."""
+    reason_ok = rec is None or _text(rec.get("reason")) or _text(rec.get("note"))
+    common.source_ok(src, status, tag, errors, as_of, reason_ok)
 
 
-def _record(rec, kind, tag, nullable, errors, extra_indicative=()):
+def _record(rec, kind, tag, nullable, errors, extra_indicative=(), as_of=None):
     """Controlli comuni a debiti, covenant, riconciliazioni. Restituisce True se ci sono null."""
     status = rec.get("status")
     if status not in STATUSES:
@@ -131,11 +124,14 @@ def _record(rec, kind, tag, nullable, errors, extra_indicative=()):
         else:
             allowed_null = NO_DATA + INDICATIVE_STATUSES
     if has_null:
-        if status not in allowed_null:
+        if status not in allowed_null + ("CONFLITTO_FONTI",):
             errors.append(f"{tag}: dati mancanti (null), stati ammessi: {NO_DATA_LIST} (non {status}); campo mancante non è 0")
         if not _text(rec.get("reason")):
             errors.append(f"{tag}.reason: motivo richiesto con dati mancanti")
-    _source_ok(rec.get("source"), status, tag, errors)
+    if status == "CONFLITTO_FONTI":
+        common.conflict_ok(rec, tag, errors)
+    else:
+        _source_ok(rec.get("source"), status, tag, errors, as_of, rec)
     return has_null
 
 
@@ -181,7 +177,8 @@ def validate(doc):
     if per is not None and not _text(per):
         errors.append("context.perimeter: testo oppure null se ignoto")
     if not _iso(ctx.get("as_of")):
-        errors.append("context.as_of: data ISO richiesta")
+        errors.append("context.as_of: data ISO richiesta (data del messaggio dell'utente)")
+    as_of = ctx.get("as_of") if _iso(ctx.get("as_of")) else None
     perimeter_unknown = per is None or (isinstance(per, str) and per.strip().lower() in UNKNOWN_PERIMETER)
 
     outcome = doc.get("outcome")
@@ -202,7 +199,7 @@ def validate(doc):
             ty = d.get("term_years")
             if ty is not None and (not _num(ty) or ty <= 0):
                 errors.append(f"{d['id']}.term_years: durata in anni (numero positivo) oppure null; la scadenza `maturity` resta una data ISO")
-            _record(d, "debt", d["id"], ("outstanding", "rate", "maturity"), errors, extra_indicative=("term_years",))
+            _record(d, "debt", d["id"], ("outstanding", "rate", "maturity"), errors, extra_indicative=("term_years",), as_of=as_of)
             cur = d.get("currency")
             if "currency" not in d or (cur is not None and not _text(cur)):
                 errors.append(f"{d['id']}.currency: richiesta (valuta dello strumento) oppure null se non indicata")
@@ -216,7 +213,7 @@ def validate(doc):
         if isinstance(c, dict) and isinstance(c.get("id"), str):
             if not _text(c.get("description")):
                 errors.append(f"{c['id']}.description: richiesto")
-            _record(c, "covenant", c["id"], ("contract_limit",), errors)
+            _record(c, "covenant", c["id"], ("contract_limit",), errors, as_of=as_of)
 
     recs = _list(doc, "reconciliations", errors)
     recon = _ids(recs, "reconciliations", "REC", errors)
@@ -225,7 +222,10 @@ def validate(doc):
             errors.append(f"{rid}.check: richiesto")
         if rc.get("status") not in STATUSES:
             errors.append(f"{rid}.status: {rc.get('status')!r} fuori dal vocabolario; stati ammessi: {STATUS_LIST}")
-        _source_ok(rc.get("source"), rc.get("status"), rid, errors)
+        if rc.get("status") == "CONFLITTO_FONTI":
+            common.conflict_ok(rc, rid, errors)
+        else:
+            _source_ok(rc.get("source"), rc.get("status"), rid, errors, as_of, rc)
 
     for g in _list(doc, "gaps", errors):
         if isinstance(g, dict) and g.get("status") not in STATUSES:
@@ -276,7 +276,10 @@ def validate(doc):
             errors.append(f"{tag}.status: {status!r} fuori dal vocabolario; stati ammessi: {STATUS_LIST}")
         if value is not None and not _num(value):
             errors.append(f"{tag}.value: numero finito oppure null (il dato mancante non è 0 né un testo)")
-        _source_ok(ind.get("source"), status, tag, errors)
+        if status == "CONFLITTO_FONTI":
+            common.conflict_ok(ind, tag, errors)
+        else:
+            _source_ok(ind.get("source"), status, tag, errors, as_of, ind)
         reason_ok = _text(ind.get("reason"))
         inp = ind.get("inputs")
 

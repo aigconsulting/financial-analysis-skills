@@ -131,17 +131,11 @@ def _conflict_sources(rec, tag, errors):
         errors.append(f"{tag}.sources: CONFLITTO_FONTI richiede almeno due fonti documentali distinte, ciascuna con ref e date ISO")
 
 
-def _source_ok(src, status, tag, errors):
-    ok_ref = isinstance(src, dict) and _text(src.get("ref"))
-    if status == "VERIFICATO":
-        if not (ok_ref and _iso(src.get("date")) and src.get("examined") is True):
-            errors.append(f"{tag}.source: VERIFICATO richiede ref, date ISO ed examined=true (fonte esaminata e datata); "
-                          "altrimenti usare DICHIARATO. Stati ammessi: " + STATUS_LIST)
-    elif status == "DICHIARATO":
-        if not ok_ref:
-            errors.append(f"{tag}.source: DICHIARATO richiede il riferimento alla fonte (source.ref, messaggio e data). Stati ammessi: " + STATUS_LIST)
-        elif src.get("date") is not None and not _iso(src.get("date")):
-            errors.append(f"{tag}.source.date: data ISO oppure null")
+def _source_ok(src, status, tag, errors, as_of=None, rec=None):
+    """Regole comuni (scripts/common.py): VERIFICATO con documento esaminato e datato non dopo as_of; DICHIARATO con ref
+    (data null ammessa con motivo); DECISIONE_APPROVATA con ref e data dell'atto di approvazione."""
+    reason_ok = rec is None or _text(rec.get("reason")) or _text(rec.get("note"))
+    common.source_ok(src, status, tag, errors, as_of, reason_ok)
 
 
 def _list(doc, key, errors):
@@ -206,7 +200,8 @@ def validate(doc):
     if "perimeter" not in ctx or (per is not None and not _text(per)):
         errors.append("context.perimeter: testo oppure null se ignoto")
     if not _iso(ctx.get("as_of")):
-        errors.append("context.as_of: data ISO richiesta")
+        errors.append("context.as_of: data ISO richiesta (data del messaggio dell'utente)")
+    as_of = ctx.get("as_of") if _iso(ctx.get("as_of")) else None
     ctx_unknown = [f for f in ("subject", "currency", "period") if ctx.get(f) is None]
     perimeter_unknown = per is None or (isinstance(per, str) and per.strip().lower() in UNKNOWN_PERIMETER)
     cur_ctx = cur_raw.strip().upper() if _text(cur_raw) else None
@@ -264,7 +259,7 @@ def validate(doc):
         if status == "CONFLITTO_FONTI":
             _conflict_sources(i, t, errors)
         else:
-            _source_ok(i.get("source"), status, t, errors)
+            _source_ok(i.get("source"), status, t, errors, as_of, i)
         fc, sc = i.get("forecast"), i.get("scenario")
         if not isinstance(fc, bool):
             errors.append(f"{t}.forecast: true/false richiesto (una previsione è IPOTESI)")
@@ -320,7 +315,7 @@ def validate(doc):
             if (fc or sc is not None) and status != "IPOTESI":
                 errors.append(f"{t}: un indicatore previsto o di scenario ha stato IPOTESI, non {status}")
             if status == "VERIFICATO" or status == "DICHIARATO":
-                _source_ok(dv.get("source"), status, f"{t}.declared_value", errors)
+                _source_ok(dv.get("source"), status, f"{t}.declared_value", errors, as_of, ind)
             elif status == "IPOTESI" and not (isinstance(dv.get("source"), dict) and _text(dv["source"].get("ref"))):
                 errors.append(f"{t}.declared_value.source: riferimento (messaggio/data) richiesto")
         elif origin == "CALCOLATO":
@@ -501,7 +496,7 @@ def validate(doc):
         if rc.get("status") == "CONFLITTO_FONTI":
             _conflict_sources(rc, rid, errors)
         else:
-            _source_ok(rc.get("source"), rc.get("status"), rid, errors)
+            _source_ok(rc.get("source"), rc.get("status"), rid, errors, as_of, rc)
     allids = set(inputs) | set(inds) | set(cmps) | set(recon)
     gaps = _list(doc, "evidence_gaps", errors)
     _ids(gaps, "evidence_gaps", "EVD", errors)

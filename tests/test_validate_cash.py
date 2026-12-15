@@ -310,6 +310,15 @@ class ValidateCash(unittest.TestCase):
         a["outcome"] = "PARZIALE"
         self.bad(a, "PARZIALE richiede almeno un risultato")
 
+    def test_undated_balance_is_declared_but_not_used(self):
+        # documento citato ma non fornito («abbiamo 90.000 EUR»): DICHIARATO, examined false, data null con motivo
+        a = sample(); c = by(a, "balances", "CAS-01")
+        c.update(balance_date=None, reason="Data del saldo non indicata; estratto citato e non fornito",
+                 source={"ref": "Messaggio utente del 2026-01-04 (estratto citato, non fornito)", "date": None, "examined": False})
+        self.bad(a, "senza data (balance_date null): non apre una posizione")
+        c["reason"] = None
+        self.bad(a, "saldo senza data (balance_date null), motivo richiesto")
+
     # garanzie e giudizi
     def test_no_guarantee_rating_threshold_or_advice(self):
         for key in ("soglia", "rating", "garanzia", "raccomandazione", "consulenza"):

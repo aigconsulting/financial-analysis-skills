@@ -16,7 +16,12 @@
       "liabilities": 620000,
       "equity": 380000,
       "status": "VERIFICATO",
-      "note": null
+      "note": null,
+      "source": {
+        "ref": "Bilancio 2025 demo (dato sintetico)",
+        "date": "2026-02-20",
+        "examined": true
+      }
     },
     {
       "id": "REC-02",
@@ -25,7 +30,12 @@
       "liabilities": null,
       "equity": null,
       "status": "DICHIARATO",
-      "note": "Ammortamenti da nota integrativa dichiarata dall'utente; non esaminata"
+      "note": "Ammortamenti da nota integrativa dichiarata dall'utente; non esaminata",
+      "source": {
+        "ref": "Prospetto utente demo (dato sintetico)",
+        "date": "2026-02-20",
+        "examined": false
+      }
     }
   ],
   "indicators": [
@@ -49,7 +59,8 @@
       "reason": null,
       "source": {
         "ref": "Bilancio 2025 demo (dato sintetico)",
-        "date": "2026-02-20"
+        "date": "2026-02-20",
+        "examined": true
       }
     },
     {
@@ -72,7 +83,8 @@
       "reason": null,
       "source": {
         "ref": "Bilancio 2025 demo (dato sintetico)",
-        "date": "2026-02-20"
+        "date": "2026-02-20",
+        "examined": true
       }
     },
     {
@@ -96,7 +108,8 @@
       "reason": null,
       "source": {
         "ref": "Bilancio 2025 demo (dato sintetico)",
-        "date": "2026-02-20"
+        "date": "2026-02-20",
+        "examined": true
       }
     },
     {
@@ -114,7 +127,8 @@
       "reconciliation_id": "REC-02",
       "source": {
         "ref": "Prospetto utente demo (dato sintetico)",
-        "date": "2026-02-20"
+        "date": "2026-02-20",
+        "examined": false
       }
     },
     {
