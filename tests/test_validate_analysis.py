@@ -98,6 +98,17 @@ class ValidateAnalysis(unittest.TestCase):
     def test_context_and_outcome(self):
         a = sample(); a["context"]["currency"] = ""
         self.bad(a, "context.currency")
+        # valori dedotti o segnaposti rifiutati, null ammesso (esclude COMPLETO)
+        for f, bad in (("currency", "non omogenea: CHF (2025), EUR (2026)"), ("perimeter", "non dichiarato (individuale o consolidato da confermare)"),
+                       ("subject", "Holding (denominazione non indicata nel messaggio)"), ("period", "n.d.")):
+            a = sample(); a["context"][f] = bad
+            self.assertTrue(validate(a), f)
+            a["context"][f] = None
+            if f == "currency":
+                ind(a, "IND-04")["unit"] = None; ind(a, "IND-04")["reason"] = "Valuta non dichiarata"
+            self.assertEqual(validate(a), [], f)
+            a["outcome"] = "COMPLETO"
+            self.bad(a, "contesto incompleto")
         a = sample(); a.pop("outcome_reason")
         self.bad(a, "outcome_reason")
 

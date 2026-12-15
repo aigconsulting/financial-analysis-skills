@@ -35,6 +35,14 @@ Un **risultato** è un valore calcolato con il motore del repo (`scripts/indicat
 
 **Condizioni proprie per `COMPLETO`.** Almeno un indicatore calcolato; input `VERIFICATO` (o `NON_APPLICABILE` dichiarato), non indicativi, non previsti né di scenario, nella valuta del contesto e con periodo; indicatori e confronti `VERIFICATO`. Il validatore non sa quali indicatori l'utente avrebbe voluto: `COMPLETO` vale per ciò che la scheda registra.
 
+## Dati non dedotti
+Sezione comune alle cinque skill del repo, applicata da `scripts/common.py` (`scan`, `context_ok`).
+
+- Soggetto, valuta, anno, periodo, perimetro, orizzonte e ogni dichiarazione si registrano solo se detti dall'utente o letti in un documento, con riferimento; altrimenti `null` (stato `MANCANTE` dove il record ha uno stato) e motivo. Una scelta dell'agente non è mai un dato: al più una domanda (massimo 3, solo su dati aperti).
+- Il soggetto si scrive come lo scrive l'utente (nessuna forma giuridica aggiunta). La valuta vale per gli importi a cui l'utente la riferisce, anche per l'intero messaggio («importi in EUR»); non si estende ad altri importi né si deduce dalla lingua. Con importi in più valute la valuta del contesto è `null` e ogni record porta la sua. Nessuna conversione automatica di valuta o di periodo: un cambio o un tasso si usa solo se fornito, con data e fonte.
+- Campi di valuta: codice a tre lettere o `null`; campi di unità: unità o `null` con motivo. Il validatore rifiuta frasi come «valuta non indicata», «n.d.», «ignoto» in questi campi, segnaposti come intero valore di qualunque campo e, nel contesto, frasi che descrivono un dato ignoto («Holding (denominazione non indicata)»).
+- Date senza anno e periodi relativi («31/1», «a febbraio», «tra tre mesi», «prossimi sei mesi», «triennio»): la data o il periodo strutturato resta `null` e il testo si riporta come scritto in `as_written` (nel record o in `context.as_written`), mai convertito. Un mese con anno dichiarato («gennaio 2026») fissa il periodo `2026-01` e, dove serve un orizzonte, il primo e l'ultimo giorno di quel mese: non è una deduzione. «Oggi»/«adesso» valgono la data del messaggio; un verbo al presente («abbiamo», «il saldo è») non è una data.
+
 ## Fonti e documenti
 Sezione comune alle cinque skill del repo, applicata da `scripts/common.py` (`source_ok`, `conflict_ok`).
 

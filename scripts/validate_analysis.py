@@ -89,7 +89,7 @@ def validate(doc):
     errors = []
     if not isinstance(doc, dict):
         return ["radice: deve essere un oggetto"]
-    common.scan(doc, errors, FORBIDDEN_KEYS, MERIT_PATTERNS, WHAT, placeholders=False)
+    common.scan(doc, errors, FORBIDDEN_KEYS, MERIT_PATTERNS, WHAT, units=True)
     common.refused_ok(doc, errors)
 
     ctx = doc.get("context")
@@ -97,11 +97,13 @@ def validate(doc):
         errors.append("context: mancante")
         ctx = {}
     for f in ("subject", "currency", "period", "perimeter"):
-        if not _text(ctx.get(f)):
-            errors.append(f"context.{f}: richiesto (valuta, periodo e perimetro omogenei)")
+        if f not in ctx or (ctx.get(f) is not None and not _text(ctx.get(f))):
+            errors.append(f"context.{f}: testo oppure null se l'utente non lo ha indicato (mai un segnaposto né un valore dedotto)")
+    ctx_unknown = [f for f in ("subject", "currency", "period", "perimeter") if ctx.get(f) is None]
     if not _iso(ctx.get("as_of")):
         errors.append("context.as_of: data ISO richiesta (data del messaggio dell'utente)")
     as_of = ctx.get("as_of") if _iso(ctx.get("as_of")) else None
+    common.context_ok(ctx, errors, ("subject", "period", "perimeter"))
 
     results = []
     recons = doc.get("reconciliations", [])
@@ -149,9 +151,20 @@ def validate(doc):
         elif iid in seen:
             errors.append(f"{tag}: id duplicato")
         seen.add(iid)
-        for f in ("name", "period", "unit", "formula"):
+        for f in ("name", "formula"):
             if not _text(ind.get(f)):
                 errors.append(f"{tag}.{f}: richiesto")
+        if "period" not in ind or (ind.get("period") is not None and not _text(ind.get("period"))):
+            errors.append(f"{tag}.period: periodo oppure null se l'utente non lo ha indicato (mai un segnaposto)")
+        elif ind.get("period") is None and not _text(ind.get("reason")):
+            errors.append(f"{tag}.reason: periodo null, motivo richiesto")
+        if ind.get("unit") is None and ind.get("kind") == "amount":
+            if not _text(ind.get("reason")):
+                errors.append(f"{tag}.reason: unità (valuta) null, motivo richiesto")
+        elif not _text(ind.get("unit")):
+            errors.append(f"{tag}.unit: richiesto")
+        elif ctx.get("currency") is None and ind.get("kind") == "amount" and common.CURRENCY_CODE_RE.match(ind["unit"].strip()):
+            errors.append(f"{tag}.unit: valuta del contesto null, la valuta {ind['unit'].strip()} non si deduce")
         if ind.get("kind") not in KINDS:
             errors.append(f"{tag}.kind: uno tra {sorted(KINDS)}")
         status, value = ind.get("status"), ind.get("value")
@@ -203,6 +216,8 @@ def validate(doc):
 
     outcome = common.outcome_ok(doc, errors, results, common.conflict_ids(doc))
     if outcome == "COMPLETO":
+        if ctx_unknown:
+            errors.append(f"outcome: COMPLETO incompatibile con contesto incompleto (null: {', '.join(ctx_unknown)}); usare PARZIALE o BLOCCATO_DA_DATI")
         common.complete_sweep(doc, errors)
     return errors
 

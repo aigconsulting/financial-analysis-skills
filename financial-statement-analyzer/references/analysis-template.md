@@ -10,4 +10,4 @@ Documento JSON validabile con `python3 scripts/validate_analysis.py <file>` (ved
 5. **Serie e anomalie**: confronto tra periodi omogenei; anomalie come segnalazioni.
 6. **Lacune e verifiche pendenti**: dati richiesti, con il dato che chiuderebbe ciascuna lacuna.
 
-Regole di forma: dato mancante `null` (mai 0); denominatore non positivo = non calcolabile; nessun campo `soglia`, `rating` o `giudizio_creditizio`.
+Regole di forma: dato mancante `null` (mai 0, mai una frase come «valuta non indicata» in un campo di valuta o unità); date senza anno e periodi relativi in `as_written`, mai convertiti; denominatore non positivo = non calcolabile; nessun campo `soglia`, `rating` o `giudizio_creditizio`.

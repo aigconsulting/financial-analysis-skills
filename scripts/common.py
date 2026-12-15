@@ -101,6 +101,8 @@ def scan(doc, errors, forbidden_keys, merit_patterns, what, placeholders=True, u
             elif units and key in CURRENCY_KEYS and not CURRENCY_CODE_RE.match(node.strip()):
                 errors.append(f"{path}: valuta {node!r} non ammessa: codice a tre lettere maiuscole dichiarato dall'utente "
                               "o letto in un documento (es. EUR), altrimenti null con motivo; mai una frase")
+            elif key == "as_written" and not text(node):
+                errors.append(f"{path}: as_written è il testo come scritto dall'utente, oppure null")
             elif units and key in UNIT_KEYS and UNKNOWN_RE.search(node):
                 errors.append(f"{path}: unità {node!r} non ammessa: un'unità o valuta ignota è null (con motivo), "
                               "mai una frase come 'valuta non indicata'")
@@ -110,6 +112,20 @@ def scan(doc, errors, forbidden_keys, merit_patterns, what, placeholders=True, u
                 errors.append(f"{path}: {hit.group(0)!r}: conclusione di merito, garanzia o raccomandazione non ammessa "
                               f"({what}); una richiesta dell'utente che la skill rifiuta va in refused_requests")
     walk(doc, "$", None)
+
+
+def context_ok(ctx, errors, fields):
+    """Campi testuali del contesto: detti dall'utente o letti in un documento, oppure null; mai una frase che dichiari
+    il dato ignoto («Holding (denominazione non indicata)», «non dichiarato (da confermare)»).
+    context.as_written: periodo o data come scritti dall'utente quando non sono convertibili."""
+    for f in fields:
+        v = ctx.get(f)
+        if text(v) and UNKNOWN_RE.search(v):
+            errors.append(f"context.{f}: {v!r} descrive un dato ignoto: il dato ignoto è null (motivo in outcome_reason "
+                          "o in una lacuna), mai una frase né un valore dedotto")
+    aw = ctx.get("as_written")
+    if aw is not None and not text(aw):
+        errors.append("context.as_written: periodo o data come scritti dall'utente (es. 'prossimi tre mesi'), oppure null")
 
 
 def refused_ok(doc, errors):

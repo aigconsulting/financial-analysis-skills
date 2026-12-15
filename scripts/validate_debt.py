@@ -154,7 +154,7 @@ def validate(doc):
     errors = []
     if not isinstance(doc, dict):
         return ["radice: deve essere un oggetto"]
-    common.scan(doc, errors, FORBIDDEN_KEYS, MERIT_PATTERNS, WHAT)
+    common.scan(doc, errors, FORBIDDEN_KEYS, MERIT_PATTERNS, WHAT, units=True)
     common.refused_ok(doc, errors)
 
     ctx = doc.get("context")
@@ -171,6 +171,7 @@ def validate(doc):
     if not _iso(ctx.get("as_of")):
         errors.append("context.as_of: data ISO richiesta (data del messaggio dell'utente)")
     as_of = ctx.get("as_of") if _iso(ctx.get("as_of")) else None
+    common.context_ok(ctx, errors, ("subject", "period", "perimeter"))
     perimeter_unknown = per is None or (isinstance(per, str) and per.strip().lower() in UNKNOWN_PERIMETER)
 
     outcome = doc.get("outcome")
@@ -255,7 +256,10 @@ def validate(doc):
             continue
         tag = ind["id"]
         for f in ("name", "unit", "formula"):
-            if not _text(ind.get(f)):
+            if f == "unit" and ind.get("kind") == "amount" and ind.get("unit") is None:
+                if not _text(ind.get("reason")):
+                    errors.append(f"{tag}.reason: unità (valuta) null, motivo richiesto")
+            elif not _text(ind.get(f)):
                 errors.append(f"{tag}.{f}: richiesto")
         if "period" not in ind or (ind.get("period") is not None and not _text(ind.get("period"))):
             errors.append(f"{tag}.period: periodo oppure null se l'utente non lo ha indicato (mai un segnaposto)")

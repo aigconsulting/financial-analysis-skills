@@ -303,6 +303,8 @@ class ValidateDebt(unittest.TestCase):
                 for d in a["debts"]:
                     d["reason"] = d["reason"] or "Valuta del contesto non indicata"
                 ind(a, "IND-03")["unit"] = "importo, valuta non dichiarata"
+                self.bad(a, "unità 'importo, valuta non dichiarata' non ammessa")
+                ind(a, "IND-03")["unit"] = None; ind(a, "IND-03")["reason"] = "Valuta non dichiarata dall'utente"
             self.assertEqual(validate(a), [], f)
             for ph in ("non indicato", "non indicata", "n.d.", "ignoto"):
                 a["context"][f] = ph

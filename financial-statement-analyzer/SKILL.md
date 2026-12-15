@@ -11,7 +11,7 @@ Supporto analitico all'impresa: indicatori ricalcolabili con fonti e definizioni
 Bilanci o prospetti identificati, periodo, valuta, perimetro (individuale o consolidato), fonti e data, dati dichiarati e ipotesi. Distinguere dato mancante da zero. Stati dal [vocabolario comune](https://github.com/aigconsulting/skills-core/blob/main/status-vocabulary.md).
 
 ## Procedura
-1. **Contesto omogeneo.** Fissare soggetto, valuta, periodo e perimetro. Periodi, valute o perimetri diversi non si confrontano: segnalarli e fermarsi sulla parte non omogenea.
+1. **Contesto omogeneo.** Fissare soggetto, valuta (codice a tre lettere), periodo e perimetro come li indica l'utente: ciò che non indica è `null` (sezione «Dati non dedotti»), e un `null` esclude `COMPLETO`. Periodi, valute o perimetri diversi non si confrontano: segnalarli e fermarsi sulla parte non omogenea; con due valute la valuta del contesto è `null` e ogni indicatore `amount` ha come `unit` la sua valuta.
 2. **Quadratura.** Riconciliare attivo con passivo più patrimonio netto. Una differenza non spiegata blocca lo stato `VERIFICATO` della quadratura e va annotata.
 3. **Poste non ricorrenti.** Separare ricorrenti, straordinarie e rettifiche solo se documentate; una rettifica non documentata resta `DICHIARATO` o `IPOTESI`.
 4. **Indicatori.** Per ciascuno riportare formula, input (numeratore, denominatore, periodo), unità, fonte e stato; usare `scripts/indicators.py` per ROE, ROA, current ratio, DSCR, DSO, DIO, DPO secondo il [contratto](../references/indicator-contract.md). Un dato mancante è `null`, mai 0. Un denominatore non positivo rende l'indicatore non calcolabile (`null`, con motivo).
@@ -33,6 +33,14 @@ Un **risultato** è un valore calcolato con il motore del repo (`scripts/indicat
 **Precedenza.** Con almeno un risultato l'esito non è mai un blocco (`PARZIALE` o `COMPLETO`). Senza risultati: `BLOCCATO_DA_FONTI` solo se il conflitto è l'unico ostacolo (risolto il conflitto, i dati basterebbero per un risultato); se mancano anche altri dati, `BLOCCATO_DA_DATI` e il conflitto resta tra le lacune. Ogni esito diverso da `COMPLETO` ha `outcome_reason`.
 
 **Condizioni proprie per `COMPLETO`.** Almeno un indicatore o una riconciliazione calcolati; ogni indicatore e riconciliazione `VERIFICATO` (o `NON_APPLICABILE`); nessun indicatore solo dichiarato.
+
+## Dati non dedotti
+Sezione comune alle cinque skill del repo, applicata da `scripts/common.py` (`scan`, `context_ok`).
+
+- Soggetto, valuta, anno, periodo, perimetro, orizzonte e ogni dichiarazione si registrano solo se detti dall'utente o letti in un documento, con riferimento; altrimenti `null` (stato `MANCANTE` dove il record ha uno stato) e motivo. Una scelta dell'agente non è mai un dato: al più una domanda (massimo 3, solo su dati aperti).
+- Il soggetto si scrive come lo scrive l'utente (nessuna forma giuridica aggiunta). La valuta vale per gli importi a cui l'utente la riferisce, anche per l'intero messaggio («importi in EUR»); non si estende ad altri importi né si deduce dalla lingua. Con importi in più valute la valuta del contesto è `null` e ogni record porta la sua. Nessuna conversione automatica di valuta o di periodo: un cambio o un tasso si usa solo se fornito, con data e fonte.
+- Campi di valuta: codice a tre lettere o `null`; campi di unità: unità o `null` con motivo. Il validatore rifiuta frasi come «valuta non indicata», «n.d.», «ignoto» in questi campi, segnaposti come intero valore di qualunque campo e, nel contesto, frasi che descrivono un dato ignoto («Holding (denominazione non indicata)»).
+- Date senza anno e periodi relativi («31/1», «a febbraio», «tra tre mesi», «prossimi sei mesi», «triennio»): la data o il periodo strutturato resta `null` e il testo si riporta come scritto in `as_written` (nel record o in `context.as_written`), mai convertito. Un mese con anno dichiarato («gennaio 2026») fissa il periodo `2026-01` e, dove serve un orizzonte, il primo e l'ultimo giorno di quel mese: non è una deduzione. «Oggi»/«adesso» valgono la data del messaggio; un verbo al presente («abbiamo», «il saldo è») non è una data.
 
 ## Fonti e documenti
 Sezione comune alle cinque skill del repo, applicata da `scripts/common.py` (`source_ok`, `conflict_ok`).

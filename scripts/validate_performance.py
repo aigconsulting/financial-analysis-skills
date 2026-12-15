@@ -167,7 +167,7 @@ def validate(doc):
     errors = []
     if not isinstance(doc, dict):
         return ["radice: deve essere un oggetto"]
-    common.scan(doc, errors, FORBIDDEN_KEYS, MERIT_PATTERNS, WHAT)
+    common.scan(doc, errors, FORBIDDEN_KEYS, MERIT_PATTERNS, WHAT, units=True)
     common.refused_ok(doc, errors)
 
     ctx = doc.get("context")
@@ -188,6 +188,7 @@ def validate(doc):
     if not _iso(ctx.get("as_of")):
         errors.append("context.as_of: data ISO richiesta (data del messaggio dell'utente)")
     as_of = ctx.get("as_of") if _iso(ctx.get("as_of")) else None
+    common.context_ok(ctx, errors, ("subject", "perimeter"))
     ctx_unknown = [f for f in ("subject", "currency", "period") if ctx.get(f) is None]
     perimeter_unknown = per is None or (isinstance(per, str) and per.strip().lower() in UNKNOWN_PERIMETER)
     cur_ctx = cur_raw.strip().upper() if _text(cur_raw) else None
