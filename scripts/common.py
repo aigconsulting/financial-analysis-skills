@@ -278,6 +278,47 @@ def complete_sweep(doc, errors, exempt=()):
             walk(value, f"$.{key}")
 
 
+def amount_record_ok(rec, tag, errors, as_of=None, field="amount"):
+    """Record con un importo e uno stato: importo null solo con stato senza dato e motivo; importo presente mai con
+    stato senza dato. La fonte segue source_ok (o conflict_ok)."""
+    st, v = rec.get("status"), rec.get(field)
+    if st not in STATUSES:
+        errors.append(f"{tag}.status: fuori dal vocabolario comune")
+        return False
+    if v is not None and not num(v):
+        errors.append(f"{tag}.{field}: numero finito oppure null")
+        return False
+    if v is None and (st not in NO_DATA + ("CONFLITTO_FONTI",) or not text(rec.get("reason"))):
+        errors.append(f"{tag}.{field}: null, richiesti uno stato tra {NO_DATA_LIST} (o CONFLITTO_FONTI) e reason (mai 0)")
+    if v is not None and st in NO_DATA + ("CONFLITTO_FONTI",):
+        errors.append(f"{tag}: {field} presente ma stato {st}")
+    if st == "CONFLITTO_FONTI":
+        conflict_ok(rec, tag, errors)
+    else:
+        source_ok(rec.get("source"), st, tag, errors, as_of, text(rec.get("reason")))
+    return v is not None and st in USABLE
+
+
+def declared_value_ok(dv, tag, errors):
+    """declared_value: valore riportato da altri (commercialista, banca, messaggio), mai ricalcolato né usato nei calcoli.
+    Oggetto {value, status: DICHIARATO, source: {ref, date, examined: false}}; non è un risultato."""
+    if dv is None:
+        return
+    if not isinstance(dv, dict) or not num(dv.get("value")):
+        errors.append(f"{tag}.declared_value: oggetto con value numerico, status DICHIARATO e source.ref (valore dichiarato, non calcolato)")
+        return
+    if dv.get("status") != "DICHIARATO":
+        errors.append(f"{tag}.declared_value.status: solo DICHIARATO (un valore dichiarato non è mai VERIFICATO né calcolato)")
+    dsrc = dv.get("source")
+    if not (isinstance(dsrc, dict) and text(dsrc.get("ref"))):
+        errors.append(f"{tag}.declared_value.source: riferimento (messaggio/data) richiesto")
+        return
+    if dsrc.get("date") is not None and not iso(dsrc.get("date")):
+        errors.append(f"{tag}.declared_value.source.date: data ISO oppure null")
+    if dsrc.get("examined") is True:
+        errors.append(f"{tag}.declared_value.source.examined: deve essere false (dichiarazione non esaminata)")
+
+
 def ids(items, key, prefix, errors):
     seen = {}
     for n, it in enumerate(items):

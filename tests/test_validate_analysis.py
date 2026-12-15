@@ -93,7 +93,13 @@ class ValidateAnalysis(unittest.TestCase):
 
     def test_value_without_inputs_must_be_declared(self):
         a = sample(); i = ind(a, "IND-02"); i["inputs"] = None; i["status"] = "VERIFICATO"
-        self.bad(a, "lo stato ammesso è DICHIARATO")
+        self.bad(a, "va in declared_value")
+        i["declared_value"] = {"value": i.pop("value"), "status": "VERIFICATO",
+                               "source": {"ref": "Messaggio utente demo del 2026-03-01", "date": "2026-03-01", "examined": False}}
+        i["value"] = None; i["status"] = "DICHIARATO"; i["reason"] = "Valore riportato dal commercialista, input non forniti"
+        self.bad(a, "declared_value.status: solo DICHIARATO")
+        i["declared_value"]["status"] = "DICHIARATO"
+        self.assertEqual([e for e in validate(a) if e.startswith("IND-02")], [])
 
     def test_context_and_outcome(self):
         a = sample(); a["context"]["currency"] = ""

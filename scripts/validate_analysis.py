@@ -13,12 +13,12 @@ import sys
 from datetime import date
 
 try:
-    from scripts.indicators import ratio, days
+    from scripts.indicators import ratio, days, delta, total, signed_sum
     from scripts import common
 except ImportError:  # esecuzione diretta
     import os
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-    from indicators import ratio, days
+    from indicators import ratio, days, delta, total, signed_sum
     import common
 
 STATUSES = {
@@ -85,6 +85,91 @@ def _expected(ind, errors, tag):
         return False, None
 
 
+def _close(a, b):
+    return abs(a - b) <= max(TOL, 1e-9 * abs(b))
+
+
+def _recon(rc, rid, errors, results, as_of):
+    """Quadratura attivo = passivo + PN (con passivo e PN separati o con il solo totale aggregato) e controllo per
+    componenti (es. EBITDA = risultato operativo + ammortamenti + svalutazioni). Calcoli con scripts/indicators.py."""
+    a, l, e, lpe = (rc.get(k) for k in ("assets", "liabilities", "equity", "liabilities_plus_equity"))
+    for k, v in (("assets", a), ("liabilities", l), ("equity", e), ("liabilities_plus_equity", lpe), ("difference", rc.get("difference"))):
+        if v is not None and not _num(v):
+            errors.append(f"{rid}.{k}: numero finito oppure null")
+            return
+    if _num(l) and _num(e):
+        known = total([l, e])
+        if lpe is not None and not _close(lpe, known):
+            errors.append(f"{rid}.liabilities_plus_equity: {lpe!r} diverso da passivo + patrimonio netto {known!r} (motore: total)")
+    else:
+        known = lpe if _num(lpe) else None  # un solo addendo noto: nessuna somma parziale
+    comps = rc.get("components")
+    if comps is not None:
+        _components(rc, rid, comps, errors, results, as_of)
+    if _num(a) and known is not None:
+        results.append(rid)
+        diff = delta(a, known)
+        if rc.get("difference") is not None and not _close(rc["difference"], diff):
+            errors.append(f"{rid}.difference: {rc['difference']!r} diverso dalla differenza ricalcolata {diff!r} (motore: delta)")
+        if abs(diff) > TOL and rc.get("status") == "VERIFICATO":
+            errors.append(f"{rid}: attivo diverso da passivo + patrimonio netto (differenza {diff}) ma stato VERIFICATO")
+        if abs(diff) > TOL and not _text(rc.get("note")):
+            errors.append(f"{rid}: differenza di quadratura senza nota")
+    else:
+        if rc.get("difference") is not None:
+            errors.append(f"{rid}.difference: null quando attivo o passivo + patrimonio netto non sono noti (nessuna differenza dedotta)")
+        if comps is None and rc.get("status") == "VERIFICATO":
+            errors.append(f"{rid}: VERIFICATO senza attivo e passivo + patrimonio netto numerici")
+
+
+def _components(rc, rid, comps, errors, results, as_of):
+    if not isinstance(comps, list) or not comps:
+        errors.append(f"{rid}.components: elenco non vuoto di {{label, sign, amount, status, source}} oppure assente")
+        return
+    terms, complete = [], True
+    for i, c in enumerate(comps):
+        t = f"{rid}.components[{i}]"
+        if not isinstance(c, dict):
+            errors.append(f"{t}: deve essere un oggetto"); complete = False; continue
+        if not _text(c.get("label")):
+            errors.append(f"{t}.label: richiesto")
+        if c.get("sign") not in (1, -1) or isinstance(c.get("sign"), bool):
+            errors.append(f"{t}.sign: +1 o -1")
+            complete = False
+        usable = common.amount_record_ok(c, t, errors, as_of)
+        if usable and c.get("sign") in (1, -1) and not c.get("indicative"):
+            terms.append((c["sign"], c["amount"]))
+        else:
+            complete = False
+    tot = rc.get("total")
+    if complete:
+        exp = signed_sum(terms)
+        results.append(rid)
+        if not _num(tot) or not _close(tot, exp):
+            errors.append(f"{rid}.total: {tot!r} diverso dalla somma algebrica delle componenti {exp!r} (motore: signed_sum)")
+        declared = rc.get("declared_total")
+        if _num(declared) and not _close(declared, exp) and rc.get("status") == "VERIFICATO":
+            errors.append(f"{rid}: totale dichiarato {declared!r} diverso dalla somma {exp!r} ma stato VERIFICATO")
+    elif tot is not None:
+        errors.append(f"{rid}.total: componenti mancanti o non utilizzabili, il totale deve essere null (non 0)")
+    if rc.get("declared_total") is not None and not _num(rc.get("declared_total")):
+        errors.append(f"{rid}.declared_total: numero finito oppure null")
+
+
+def _adjustments(doc, errors, as_of):
+    adj = common.listed(doc, "adjustments", errors)
+    seen = common.ids(adj, "adjustments", "ADJ", errors)
+    for aid, a in seen.items():
+        for f in ("nature", "description"):
+            if not _text(a.get(f)):
+                errors.append(f"{aid}.{f}: richiesto (natura dichiarata dall'utente o letta nel documento)")
+        common.amount_record_ok(a, aid, errors, as_of)
+        if a.get("tax_effect") is not None and not _num(a.get("tax_effect")):
+            errors.append(f"{aid}.tax_effect: numero finito oppure null (mai dedotto)")
+        if a.get("currency") is not None and not (isinstance(a["currency"], str) and common.CURRENCY_CODE_RE.match(a["currency"])):
+            errors.append(f"{aid}.currency: codice a tre lettere oppure null")
+
+
 def validate(doc):
     errors = []
     if not isinstance(doc, dict):
@@ -124,16 +209,7 @@ def validate(doc):
         else:
             common.source_ok(rc.get("source"), rc.get("status"), rid, errors, as_of,
                              _text(rc.get("note")) or _text(rc.get("reason")))
-        vals = [rc.get(k) for k in ("assets", "liabilities", "equity")]
-        if all(_num(v) for v in vals):
-            results.append(rid)
-            diff = vals[0] - (vals[1] + vals[2])
-            if abs(diff) > TOL and rc.get("status") == "VERIFICATO":
-                errors.append(f"{rid}: attivo diverso da passivo + patrimonio netto (differenza {diff}) ma stato VERIFICATO")
-            if abs(diff) > TOL and not _text(rc.get("note")):
-                errors.append(f"{rid}: differenza di quadratura senza nota")
-        elif rc.get("status") == "VERIFICATO":
-            errors.append(f"{rid}: VERIFICATO senza i tre valori numerici")
+        _recon(rc, rid, errors, results, as_of)
 
     inds = doc.get("indicators", [])
     if not isinstance(inds, list):
@@ -197,13 +273,16 @@ def validate(doc):
                     errors.append(f"{tag}.value: input mancanti, il valore deve essere null (non 0)")
                 if status != "MANCANTE" or not _text(ind.get("reason")):
                     errors.append(f"{tag}: input mancanti, richiesti status MANCANTE e reason")
-            elif ind.get("kind") != "amount" and value is not None and status != "DICHIARATO":
-                errors.append(f"{tag}: valore senza input ricalcolabili, lo stato ammesso è DICHIARATO")
+            elif ind.get("kind") != "amount" and value is not None:
+                errors.append(f"{tag}.value: valore senza input ricalcolabili; un valore riportato da altri va in "
+                              "declared_value (stato DICHIARATO), value resta null")
             if ind.get("kind") == "amount":
                 if value is None and (status not in common.NO_DATA + ("CONFLITTO_FONTI",) or not _text(ind.get("reason"))):
                     errors.append(f"{tag}: importo null, richiesti uno stato tra {common.NO_DATA_LIST} e reason")
                 elif value is not None and status in ("MANCANTE", "NON_APPLICABILE", "CONFLITTO_FONTI"):
                     errors.append(f"{tag}: importo presente ma stato {status}")
+
+        common.declared_value_ok(ind.get("declared_value"), tag, errors)
 
         name = str(ind.get("name", "")).strip().upper()
         nb, db = ind.get("numerator_basis"), ind.get("denominator_basis")
@@ -220,6 +299,7 @@ def validate(doc):
             errors.append(f"{tag}: il numeratore del DSCR deve avere numerator_basis CFADS (non EBITDA né altro); "
                           "il CFADS non si ricava dall'EBITDA. L'etichetta può citare l'EBITDA per escluderlo")
 
+    _adjustments(doc, errors, as_of)
     outcome = common.outcome_ok(doc, errors, results, common.conflict_ids(doc))
     if outcome == "COMPLETO":
         if ctx_unknown:

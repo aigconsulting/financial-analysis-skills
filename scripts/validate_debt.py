@@ -17,12 +17,12 @@ import sys
 from datetime import date
 
 try:
-    from scripts.indicators import ratio
+    from scripts.indicators import ratio, sum_same_currency
     from scripts import common
 except ImportError:  # esecuzione diretta
     import os
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-    from indicators import ratio
+    from indicators import ratio, sum_same_currency
     import common
 
 STATUSES = (
@@ -102,7 +102,14 @@ def _record(rec, kind, tag, nullable, errors, extra_indicative=(), as_of=None):
             errors.append(f"{tag}.{k}: numero finito oppure null (il dato mancante non è 0 né un testo)")
         elif _num(v) and v < 0 and k != "contract_limit":
             errors.append(f"{tag}.{k}: valore negativo non ammesso")
-    has_null = any(rec.get(k) is None for k in nullable)
+    mp = rec.get("maturity_period")
+    if mp is not None and (not isinstance(mp, str) or common.period_end(mp) is None):
+        errors.append(f"{tag}.maturity_period: YYYY o YYYY-MM (scadenza data solo come anno o mese) oppure null")
+        mp = None
+    elif mp is not None and _iso(rec.get("maturity")) and not rec["maturity"].startswith(mp):
+        errors.append(f"{tag}.maturity_period: {mp} incoerente con maturity {rec['maturity']}")
+    # una scadenza data solo come anno o mese («fino al 2031», «settembre 2027») sta in maturity_period: non è un dato mancante
+    has_null = any(rec.get(k) is None and not (k == "maturity" and mp is not None) for k in nullable)
     ind_fields = rec.get("indicative")
     allowed_null = NO_DATA
     if ind_fields is not None:
@@ -150,6 +157,47 @@ def _ids(items, key, prefix, errors):
     return seen
 
 
+def _total(t, tid, debt_by_id, errors, results):
+    """Totale del debito residuo su un elenco di DEB-nn, ricalcolato con sum_same_currency: stessa valuta dichiarata,
+    importi noti e non indicativi; altrimenti value null (mai una somma parziale)."""
+    ids_ = t.get("debt_ids")
+    if not isinstance(ids_, list) or not ids_ or any(i not in debt_by_id for i in ids_):
+        errors.append(f"{tid}.debt_ids: elenco non vuoto di DEB-nn esistenti")
+        return
+    if t.get("status") not in STATUSES:
+        errors.append(f"{tid}.status: fuori dal vocabolario; stati ammessi: {STATUS_LIST}")
+    items, reasons, ranks = [], [], []
+    for i in ids_:
+        d = debt_by_id[i]
+        if not _num(d.get("outstanding")) or d.get("indicative") or d.get("status") not in common.RANK:
+            reasons.append(f"{i} senza capitale residuo utilizzabile")
+        elif not _text(d.get("currency")):
+            reasons.append(f"{i} senza valuta dichiarata")
+        else:
+            items.append((d["outstanding"], d["currency"]))
+            ranks.append(common.RANK[d["status"]])
+    exp = None
+    if not reasons:
+        try:
+            exp, cur = sum_same_currency(items)
+        except ValueError:
+            reasons.append("valute diverse: nessuna somma senza cambio documentato")
+    if exp is None:
+        if t.get("value") is not None:
+            errors.append(f"{tid}.value: totale non calcolabile ({'; '.join(reasons)}), deve essere null (mai una somma parziale)")
+        if t.get("status") not in NO_DATA or not _text(t.get("reason")):
+            errors.append(f"{tid}: totale non calcolabile, richiesti uno stato tra {NO_DATA_LIST} e reason")
+        return
+    results.append(tid)
+    if not _num(t.get("value")) or abs(t["value"] - exp) > max(TOL, 1e-9 * abs(exp)):
+        errors.append(f"{tid}.value: {t.get('value')!r} diverso dal totale ricalcolato {exp!r} (motore: sum_same_currency)")
+    if str(t.get("currency") or "").strip().upper() != cur:
+        errors.append(f"{tid}.currency: {cur} (valuta comune dei debiti sommati)")
+    want = common.RANK_NAME[min(ranks)]
+    if t.get("status") != want:
+        errors.append(f"{tid}.status: {t.get('status')!r}, atteso {want} (stato del debito più debole)")
+
+
 def validate(doc):
     errors = []
     if not isinstance(doc, dict):
@@ -181,6 +229,7 @@ def validate(doc):
         if outcome == "COMPLETO" and ctx_unknown:
             errors.append(f"outcome: COMPLETO incompatibile con contesto incompleto (null: {', '.join(ctx_unknown)}); usare PARZIALE o BLOCCATO_DA_DATI")
 
+    results = []
     debts = _list(doc, "debts", errors)
     _ids(debts, "debts", "DEB", errors)
     for d in debts:
@@ -220,6 +269,31 @@ def validate(doc):
         else:
             _source_ok(rc.get("source"), rc.get("status"), rid, errors, as_of, rc)
 
+    planned = _list(doc, "planned_debts", errors)
+    for pid, p in _ids(planned, "planned_debts", "PDB", errors).items():
+        if not _text(p.get("description")):
+            errors.append(f"{pid}.description: richiesto (finanziamento ipotizzato come descritto dall'utente)")
+        if p.get("status") != "IPOTESI":
+            errors.append(f"{pid}.status: un finanziamento ipotizzato è sempre IPOTESI (non {p.get('status')}); "
+                          "non entra nello scadenziario, nei totali né negli indicatori sul debito esistente")
+        for k in ("amount", "rate"):
+            if p.get(k) is not None and (not _num(p.get(k)) or p[k] < 0):
+                errors.append(f"{pid}.{k}: numero non negativo oppure null")
+        if p.get("amount") is None and not _text(p.get("reason")):
+            errors.append(f"{pid}.reason: importo null, motivo richiesto")
+        mp = p.get("maturity_period")
+        if mp is not None and common.period_end(mp) is None:
+            errors.append(f"{pid}.maturity_period: YYYY o YYYY-MM oppure null")
+        cur = p.get("currency")
+        if cur is not None and not (isinstance(cur, str) and CURRENCY_CODE_RE.match(cur)):
+            errors.append(f"{pid}.currency: codice a tre lettere oppure null")
+        _source_ok(p.get("source"), "DICHIARATO", pid, errors, as_of, p)
+
+    debt_by_id = {d["id"]: d for d in debts if isinstance(d, dict) and isinstance(d.get("id"), str)}
+    totals = _list(doc, "totals", errors)
+    for tid, t in _ids(totals, "totals", "TOT", errors).items():
+        _total(t, tid, debt_by_id, errors, results)
+
     for g in _list(doc, "gaps", errors):
         if isinstance(g, dict) and g.get("status") not in STATUSES:
             errors.append(f"gaps.{g.get('id')}.status: fuori dal vocabolario; stati ammessi: {STATUS_LIST}")
@@ -248,7 +322,6 @@ def validate(doc):
             if rc.get("status") in OPEN_GAP:
                 errors.append(f"outcome: COMPLETO incompatibile con riconciliazione non confermata ({rc.get('id')}: {rc.get('status')})")
 
-    results = []
     inds = _list(doc, "indicators", errors)
     byid = _ids(inds, "indicators", "IND", errors)
     for ind in inds:
@@ -309,6 +382,8 @@ def validate(doc):
                 if ind.get(f"{k}_basis") not in BASES:
                     errors.append(f"{tag}.{k}_basis: tipo strutturato richiesto, uno tra {BASES_LIST}")
         elif kind == "amount":
+            if ind.get("basis") is not None and ind.get("basis") not in BASES:
+                errors.append(f"{tag}.basis: tipo strutturato dell'importo, uno tra {BASES_LIST}")
             if inp is not None:
                 errors.append(f"{tag}.inputs: per kind=amount deve essere null")
             if value is None:
@@ -328,23 +403,11 @@ def validate(doc):
             elif status == "VERIFICATO" and recon[rid].get("status") != "VERIFICATO":
                 errors.append(f"{tag}: VERIFICATO ma riconciliazione {rid} non VERIFICATO")
 
-        dv = ind.get("declared_value")
-        if dv is not None:
-            if not isinstance(dv, dict) or not _num(dv.get("value")):
-                errors.append(f"{tag}.declared_value: oggetto con value numerico, status DICHIARATO e source.ref (valore dichiarato, non calcolato)")
-            else:
-                if dv.get("status") != "DICHIARATO":
-                    errors.append(f"{tag}.declared_value.status: solo DICHIARATO (un valore dichiarato non è mai VERIFICATO né calcolato)")
-                dsrc = dv.get("source")
-                if not (isinstance(dsrc, dict) and _text(dsrc.get("ref"))):
-                    errors.append(f"{tag}.declared_value.source: riferimento (messaggio/data) richiesto")
-                elif dsrc.get("date") is not None and not _iso(dsrc.get("date")):
-                    errors.append(f"{tag}.declared_value.source.date: data ISO oppure null")
-                if dsrc is not None and isinstance(dsrc, dict) and dsrc.get("examined") is True:
-                    errors.append(f"{tag}.declared_value.source.examined: deve essere false (dichiarazione non esaminata)")
+        common.declared_value_ok(ind.get("declared_value"), tag, errors)
     common.outcome_ok(doc, errors, results, common.conflict_ids(doc))
     if outcome == "COMPLETO":
-        common.complete_sweep(doc, errors)
+        # i finanziamenti ipotizzati (sempre IPOTESI) non sono dati essenziali del debito esistente
+        common.complete_sweep(doc, errors, exempt={p.get("id") for p in planned if isinstance(p, dict)})
     if ctx.get("currency") is None:
         for ind in inds:
             if (isinstance(ind, dict) and ind.get("kind") == "amount" and ind.get("value") is not None

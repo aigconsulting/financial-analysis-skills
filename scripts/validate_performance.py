@@ -18,12 +18,12 @@ import sys
 from datetime import date
 
 try:
-    from scripts.indicators import ratio, days
+    from scripts.indicators import ratio, days, average, delta
     from scripts import common
 except ImportError:  # esecuzione diretta
     import os
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-    from indicators import ratio, days
+    from indicators import ratio, days, average, delta
     import common
 
 STATUSES = (
@@ -42,7 +42,13 @@ OPEN_GAP = ("MANCANTE", "DA_CONFERMARE", "NON_VERIFICABILE", "CONFLITTO_FONTI")
 INDICATIVE_STATUSES = ("DICHIARATO", "IPOTESI", "DA_CONFERMARE")
 INPUT_ITEMS = ("RICAVI", "UTILE_NETTO", "PATRIMONIO_NETTO_MEDIO", "RISULTATO_OPERATIVO", "ATTIVO_MEDIO", "ATTIVO_CORRENTE",
                "PASSIVO_CORRENTE", "CREDITI_COMMERCIALI_MEDI", "RICAVI_A_CREDITO", "SCORTE_MEDIE", "COSTO_VENDUTO",
-               "DEBITI_COMMERCIALI_MEDI", "ACQUISTI_A_CREDITO", "ALTRO")
+               "DEBITI_COMMERCIALI_MEDI", "ACQUISTI_A_CREDITO", "PATRIMONIO_NETTO", "ATTIVO_TOTALE",
+               "CREDITI_COMMERCIALI", "SCORTE", "DEBITI_COMMERCIALI", "RISULTATO_ANTE_IMPOSTE", "IMPOSTE", "ALTRO")
+# valore medio da due saldi (inizio e fine) con scripts/indicators.average: voce media <- voce di saldo
+AVERAGE_OF = {"PATRIMONIO_NETTO_MEDIO": "PATRIMONIO_NETTO", "ATTIVO_MEDIO": "ATTIVO_TOTALE",
+              "CREDITI_COMMERCIALI_MEDI": "CREDITI_COMMERCIALI", "SCORTE_MEDIE": "SCORTE",
+              "DEBITI_COMMERCIALI_MEDI": "DEBITI_COMMERCIALI"}
+CONTEXT_PERIOD_RE = re.compile(r"^\d{4}(-(0[1-9]|1[0-2]))?(/\d{4}(-(0[1-9]|1[0-2]))?)?$")
 # kind: (item numeratore, item denominatore, tipo, unità)
 KINDS = {
     "ROE": ("UTILE_NETTO", "PATRIMONIO_NETTO_MEDIO", "ratio", "rapporto"),
@@ -110,10 +116,7 @@ def _same(a, b):
 
 
 def _conflict_sources(rec, tag, errors):
-    srcs = rec.get("sources")
-    good = [s for s in srcs if isinstance(s, dict) and _text(s.get("ref")) and _iso(s.get("date"))] if isinstance(srcs, list) else []
-    if len({s["ref"].strip().lower() for s in good}) < 2:
-        errors.append(f"{tag}.sources: CONFLITTO_FONTI richiede almeno due fonti documentali distinte, ciascuna con ref e date ISO")
+    common.conflict_ok(rec, tag, errors)
 
 
 def _source_ok(src, status, tag, errors, as_of=None, rec=None):
@@ -151,6 +154,44 @@ def _usable(rec):
     return rec.get("status") in USABLE and _num(rec.get("value")) and not rec.get("indicative")
 
 
+def _average_ok(i, inputs, errors, results):
+    t, pair = i["id"], i.get("average_of")
+    if pair is None:
+        return
+    want = AVERAGE_OF.get(i.get("item"))
+    if want is None:
+        errors.append(f"{t}.average_of: solo per voci medie ({', '.join(AVERAGE_OF)})")
+        return
+    if not isinstance(pair, list) or len(pair) != 2 or any(x not in inputs for x in pair) or pair[0] == pair[1]:
+        errors.append(f"{t}.average_of: due id INP-nn distinti di saldi {want} (inizio e fine periodo)")
+        return
+    a, b = (inputs[x] for x in pair)
+    why = []
+    for x in (a, b):
+        if x.get("item") != want:
+            why.append(f"{x['id']} è {x.get('item')}, serve {want}")
+        elif not _usable(x):
+            why.append(f"{x['id']} con valore null, indicativo o stato non ammesso")
+        elif (x.get("currency") or "") != (i.get("currency") or ""):
+            why.append(f"{x['id']} in valuta diversa")
+    if not why and a.get("period") == b.get("period"):
+        why.append("i due saldi hanno lo stesso periodo (servono inizio e fine)")
+    if why:
+        if i.get("value") is not None:
+            errors.append(f"{t}.value: medio non calcolabile ({'; '.join(why)}); il valore deve essere null "
+                          "(con il solo saldo di chiusura il medio resta MANCANTE)")
+        if i.get("status") not in NO_DATA or not _text(i.get("reason")):
+            errors.append(f"{t}: medio non calcolabile, richiesti uno stato tra {NO_DATA_LIST} e reason")
+        return
+    exp = average(a["value"], b["value"])
+    results.append(t)
+    if not _num(i.get("value")) or not _same(i["value"], exp):
+        errors.append(f"{t}.value: {i.get('value')!r} diverso dalla media ricalcolata {exp!r} ({pair[0]}, {pair[1]}; motore: average)")
+    want_status = RANK_NAME[min(RANK[a["status"]], RANK[b["status"]])]
+    if i.get("status") != want_status:
+        errors.append(f"{t}.status: {i.get('status')!r}, atteso {want_status} (stato del saldo più debole)")
+
+
 def _ival(ind):
     """Valore numerico di un indicatore (calcolato o dichiarato), oppure None."""
     if ind.get("origin") == "DICHIARATO":
@@ -180,8 +221,9 @@ def validate(doc):
     cur_raw = ctx.get("currency")
     if _text(cur_raw) and not CURRENCY_CODE_RE.match(cur_raw.strip()):
         errors.append("context.currency: codice a tre lettere maiuscole (es. EUR) oppure null")
-    if "period" not in ctx or (ctx.get("period") is not None and not _period(ctx.get("period"))):
-        errors.append("context.period: periodo YYYY o YYYY-MM oppure null se non indicato (mai testo libero)")
+    if "period" not in ctx or (ctx.get("period") is not None and not (isinstance(ctx.get("period"), str) and CONTEXT_PERIOD_RE.match(ctx["period"]))):
+        errors.append("context.period: periodo YYYY o YYYY-MM, oppure intervallo YYYY/YYYY se la scheda copre più esercizi, "
+                      "oppure null se non indicato (mai testo libero)")
     per = ctx.get("perimeter")
     if "perimeter" not in ctx or (per is not None and not _text(per)):
         errors.append("context.perimeter: testo oppure null se ignoto")
@@ -261,6 +303,10 @@ def validate(doc):
                 errors.append(f"{t}.scenario: etichetta di testo oppure assente/null (base)")
             elif not (fc is True and (status == "IPOTESI" or v is None)):
                 errors.append(f"{t}: un dato di scenario ha forecast true e stato IPOTESI (parametri forniti dall'utente)")
+
+    # valori medi da due saldi dichiarati (motore: average); con un solo saldo il medio resta MANCANTE
+    for i in inputs.values():
+        _average_ok(i, inputs, errors, results)
 
     # indicatori
     inds = _ids(_list(doc, "indicators", errors), "indicators", "IND", errors)

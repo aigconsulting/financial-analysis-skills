@@ -46,9 +46,12 @@ KIND_STATUSES = {
     "ipotesi": ("IPOTESI", "PROPOSTA", "DECISIONE_APPROVATA") + NO_DATA,
     "obiettivo": ("IPOTESI", "PROPOSTA") + NO_DATA,
 }
-ASSUMPTION_CATEGORIES = ("RICAVI_VOLUMI", "RICAVI_PREZZI", "COSTI_VARIABILI", "COSTI_FISSI", "CAPEX", "AMMORTAMENTI",
-                         "CAPITALE_CIRCOLANTE", "FINANZIAMENTI", "IMPOSTE", "ALTRO")
-REQUIRED_CATEGORIES = tuple(c for c in ASSUMPTION_CATEGORIES if c != "ALTRO")
+ASSUMPTION_CATEGORIES = ("RICAVI_VOLUMI", "RICAVI_PREZZI", "RICAVI_TOTALI", "COSTI_VARIABILI", "COSTI_FISSI", "CAPEX",
+                         "AMMORTAMENTI", "CAPITALE_CIRCOLANTE", "FINANZIAMENTI", "ONERI_FINANZIARI", "IMPOSTE", "ALTRO")
+# per COMPLETO: ricavi come volumi e prezzi oppure come totale dichiarato; oneri finanziari facoltativi
+REVENUE_CATEGORIES = ("RICAVI_VOLUMI", "RICAVI_PREZZI")
+OPTIONAL_CATEGORIES = ("ALTRO", "ONERI_FINANZIARI", "RICAVI_TOTALI") + REVENUE_CATEGORIES
+REQUIRED_CATEGORIES = tuple(c for c in ASSUMPTION_CATEGORIES if c not in OPTIONAL_CATEGORIES)
 ITEMS = {
     "CE": ("RICAVI", "COSTI_VARIABILI", "COSTI_FISSI", "AMMORTAMENTI", "ONERI_FINANZIARI", "IMPOSTE",
            "ALTRI_COMPONENTI", "RISULTATO_NETTO"),
@@ -113,10 +116,7 @@ def _same(a, b):
 
 
 def _sources_ok(rec, tag, errors):
-    srcs = rec.get("sources")
-    good = [s for s in srcs if isinstance(s, dict) and _text(s.get("ref")) and _iso(s.get("date"))] if isinstance(srcs, list) else []
-    if len({s["ref"].strip().lower() for s in good}) < 2:
-        errors.append(f"{tag}.sources: CONFLITTO_FONTI richiede almeno due fonti documentali distinte, ciascuna con ref e date ISO")
+    common.conflict_ok(rec, tag, errors)
 
 
 def _source_ok(src, status, tag, errors, as_of=None, rec=None):
@@ -303,7 +303,7 @@ def validate(doc):
                 errors.append(f"{t}: una voce prevista (forecast true) ha stato IPOTESI, non {ln.get('status')} (salvo valore null con stato {NO_DATA_LIST})")
             if not fc and ln.get("status") == "IPOTESI":
                 errors.append(f"{t}: stato IPOTESI richiede forecast true")
-            if not fc and _period(ln.get("period")) and as_of and common.period_end(ln["period"]) > as_of:
+            if not fc and _period(ln.get("period")) and as_of and common.period_end(ln["period"]) > as_of and ln.get("carried_from") is None:
                 errors.append(f"{t}.forecast: il periodo {ln['period']} non è concluso alla data di riferimento {ctx['as_of']} "
                               f"(termina il {common.period_end(ln['period'])}): è una previsione (forecast true, IPOTESI)")
         aids = ln.get("assumption_ids", [])
@@ -347,6 +347,27 @@ def validate(doc):
             else:
                 keys[k] = t
         _value_record(ln, t, errors, as_of)
+
+    # cassa iniziale di un anno di piano riportata dalla cassa finale storica del periodo precedente
+    for ln in lines.values():
+        cf = ln.get("carried_from")
+        if cf is None:
+            continue
+        t, src = ln["id"], lines.get(cf)
+        if ln.get("item") != "CASSA_INIZIALE":
+            errors.append(f"{t}.carried_from: solo per CASSA_INIZIALE (riporto della CASSA_FINALE del periodo precedente)")
+        elif src is None or src.get("item") != "CASSA_FINALE":
+            errors.append(f"{t}.carried_from: {cf!r} deve essere una voce CASSA_FINALE esistente")
+        elif not (common.period_end(src.get("period")) and common.period_end(ln.get("period"))
+                  and common.period_end(src["period"]) < common.period_end(ln["period"])):
+            errors.append(f"{t}.carried_from: {cf} deve riferirsi a un periodo precedente a {ln.get('period')}")
+        elif src.get("forecast") is not False:
+            errors.append(f"{t}.carried_from: {cf} è una previsione; il riporto senza forecast vale solo da una cassa finale storica")
+        else:
+            if not (_num(ln.get("value")) and _num(src.get("value")) and _same(ln["value"], src["value"])):
+                errors.append(f"{t}.value: {ln.get('value')!r} diverso dalla cassa finale riportata {src.get('value')!r} ({cf})")
+            if ln.get("forecast") is not False or ln.get("status") != src.get("status"):
+                errors.append(f"{t}: cassa iniziale riportata da {cf}: forecast false e stesso stato ({src.get('status')})")
 
     # riconciliazioni (ricalcolate)
     recon = _ids(_list(doc, "reconciliations", errors), "reconciliations", "REC", errors)
@@ -437,6 +458,8 @@ def validate(doc):
         for c in REQUIRED_CATEGORIES:
             if c not in covered:
                 errors.append(f"outcome: COMPLETO richiede un'ipotesi per la categoria {c} (anche NON_APPLICABILE con riferimento)")
+        if not (all(c in covered for c in REVENUE_CATEGORIES) or "RICAVI_TOTALI" in covered):
+            errors.append("outcome: COMPLETO richiede le ipotesi sui ricavi: RICAVI_VOLUMI e RICAVI_PREZZI, oppure RICAVI_TOTALI")
         for a in asm.values():
             i = a["id"]
             if a.get("status") in NO_DATA and a.get("status") != "NON_APPLICABILE" or a.get("status") in ("PROPOSTA", "CONFLITTO_FONTI"):

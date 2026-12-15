@@ -229,6 +229,8 @@ def validate(doc):
             errors.append(f"{t}.account: conto o cassa oppure null se non indicato (mai un segnaposto)")
         elif b.get("account") is None and not _text(b.get("reason")):
             errors.append(f"{t}.reason: conto null, motivo richiesto")
+        if b.get("perimeter") is not None and not _text(b.get("perimeter")):
+            errors.append(f"{t}.perimeter: perimetro del singolo saldo come dichiarato (es. società, conto di gruppo) oppure null")
         cur = b.get("currency")
         if "currency" not in b or (cur is not None and not _text(cur)):
             errors.append(f"{t}.currency: valuta del saldo oppure null se non indicata")
@@ -260,8 +262,10 @@ def validate(doc):
     flw = _ids(flows, "flows", "FLW", errors)
     for f in flw.values():
         t = f["id"]
-        if f.get("direction") not in DIRECTIONS:
-            errors.append(f"{t}.direction: uno tra {', '.join(DIRECTIONS)}")
+        if f.get("direction") is None and f.get("status") == "NON_APPLICABILE":
+            pass  # categoria dichiarata assente («nessun affitto»): direzione non necessaria, il flusso non entra in nessuna posizione
+        elif f.get("direction") not in DIRECTIONS:
+            errors.append(f"{t}.direction: uno tra {', '.join(DIRECTIONS)} (null solo per un flusso NON_APPLICABILE: categoria dichiarata assente)")
         if "category" not in f or (f.get("category") is not None and f.get("category") not in CATEGORIES):
             errors.append(f"{t}.category: una tra {CATEGORIES_LIST}, oppure null se l'utente non la indica (ALTRO solo se dichiarato)")
         elif f.get("category") is None and not _text(f.get("reason")):
