@@ -238,6 +238,11 @@ def validate(doc):
                 errors.append(f"{d['id']}.creditor: nome del creditore oppure null se non indicato dall'utente (mai un segnaposto)")
             elif d.get("creditor") is None and not _text(d.get("reason")):
                 errors.append(f"{d['id']}.reason: creditore null, motivo richiesto")
+            ag = d.get("aggregate")
+            if ag is not None and not isinstance(ag, bool):
+                errors.append(f"{d['id']}.aggregate: true/false oppure assente (debito comunicato solo in aggregato)")
+            elif ag is True and d.get("creditor") is not None:
+                errors.append(f"{d['id']}.aggregate: un debito aggregato non ha un unico creditore (creditor null con reason)")
             ty = d.get("term_years")
             if ty is not None and (not _num(ty) or ty <= 0):
                 errors.append(f"{d['id']}.term_years: durata in anni (numero positivo) oppure null; la scadenza `maturity` resta una data ISO")
@@ -310,6 +315,8 @@ def validate(doc):
                 errors.append(f"outcome: COMPLETO incompatibile con importi indicativi ({d.get('id')})")
             if d.get("creditor") is None:
                 errors.append(f"outcome: COMPLETO incompatibile con creditore non indicato ({d.get('id')})")
+            if d.get("aggregate") is True:
+                errors.append(f"outcome: COMPLETO incompatibile con debito comunicato solo in aggregato ({d.get('id')})")
             if str(d.get("currency") or "").strip().upper() != cur_ctx:
                 errors.append(f"outcome: COMPLETO incompatibile con valuta non omogenea o ignota ({d.get('id')})")
         for c in covs:

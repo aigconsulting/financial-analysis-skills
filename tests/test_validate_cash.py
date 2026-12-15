@@ -11,6 +11,8 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 EXAMPLE = ROOT / "financial-cash-management" / "references" / "example-cash.json"
 SRC = {"ref": "Estratto conto demo (dato sintetico)", "date": "2026-01-04", "examined": True}
 SRC2 = {"ref": "Contratto fornitura demo (dato sintetico)", "date": "2026-01-03", "examined": True}
+# estratto conto di gennaio che prova i movimenti (incasso e pagamento avvenuti)
+SRC3 = {"ref": "Estratto conto gennaio demo (dato sintetico)", "date": "2026-02-01", "examined": True}
 
 
 def sample():
@@ -26,17 +28,17 @@ def complete():
     return {
         "context": {"subject": "Azienda demo SRL", "currency": "EUR", "period": "gennaio 2026",
                     "perimeter": "individuale", "horizon": {"start": "2026-01-01", "end": "2026-01-31"},
-                    "as_of": "2026-01-05"},
+                    "as_of": "2026-02-02"},
         "outcome": "COMPLETO", "outcome_reason": None,
         "balances": [{"id": "CAS-01", "account": "Conto demo A", "currency": "EUR", "amount": 100000,
                       "balance_date": "2026-01-04", "status": "VERIFICATO", "reason": None, "source": dict(SRC)}],
         "flows": [
             {"id": "FLW-01", "direction": "incasso", "category": "CLIENTI", "description": "Fattura cliente",
              "period": "2026-01", "currency": "EUR", "amount": 30000, "due_date": "2026-01-20", "forecast": False,
-             "status": "VERIFICATO", "reason": None, "source": dict(SRC2)},
+             "settled": True, "status": "VERIFICATO", "reason": None, "source": dict(SRC3)},
             {"id": "FLW-02", "direction": "pagamento", "category": "FORNITORI", "description": "Fattura fornitore",
              "period": "2026-01", "currency": "EUR", "amount": 45000, "due_date": "2026-01-25", "forecast": False,
-             "status": "VERIFICATO", "reason": None, "source": dict(SRC2)}],
+             "settled": True, "status": "VERIFICATO", "reason": None, "source": dict(SRC3)}],
         "positions": [{"id": "POS-01", "period": "2026-01", "currency": "EUR", "opening_balance_id": "CAS-01",
                        "opening_position_id": None, "flow_ids": ["FLW-01", "FLW-02"], "opening": 100000,
                        "inflows": 30000, "outflows": 45000, "closing": 85000, "status": "VERIFICATO", "reason": None}],

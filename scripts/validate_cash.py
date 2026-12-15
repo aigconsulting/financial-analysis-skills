@@ -306,6 +306,22 @@ def validate(doc):
         dd = f.get("due_date")
         if _iso(dd) and hz.get("start") and hz.get("end") and not (hz["start"] <= dd <= hz["end"]):
             errors.append(f"{t}.due_date: fuori dall'orizzonte {hz['start']} / {hz['end']}")
+        # movimento avvenuto: VERIFICATO solo con prova del movimento (estratto esaminato), mai per un flusso futuro
+        st_ = f.get("settled")
+        if st_ is not None and not isinstance(st_, bool):
+            errors.append(f"{t}.settled: true/false oppure assente")
+            st_ = None
+        src_ = f.get("source") if isinstance(f.get("source"), dict) else {}
+        if st_ is True:
+            if f.get("forecast") is not False:
+                errors.append(f"{t}: un movimento avvenuto (settled true) non è una previsione: forecast false")
+            if not (_iso(dd) and as_of and dd <= as_of):
+                errors.append(f"{t}.due_date: un movimento avvenuto (settled true) ha la data del movimento, non successiva alla data di riferimento {as_of}")
+            elif f.get("status") == "VERIFICATO" and _iso(src_.get("date")) and dd > src_["date"]:
+                errors.append(f"{t}: movimento del {dd} successivo alla data del documento che lo prova ({src_['date']})")
+        if f.get("status") == "VERIFICATO" and st_ is not True:
+            errors.append(f"{t}: un flusso VERIFICATO richiede settled true (movimento già avvenuto e provato da un documento esaminato, "
+                          "es. estratto conto); un incasso o pagamento futuro rispetto alla data di riferimento è IPOTESI o DICHIARATO")
         # scadenza: due_date null ammesso se il flusso è assegnato a un periodo dichiarato (nessun giorno inventato)
         if f.get("period") is None:
             _record(f, t, ("amount", "due_date"), errors, as_of=as_of)

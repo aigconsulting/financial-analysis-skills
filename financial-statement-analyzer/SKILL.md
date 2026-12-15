@@ -8,7 +8,7 @@ description: Analizza bilanci e indicatori con serie ricalcolabili, riconciliazi
 Supporto analitico all'impresa: indicatori ricalcolabili con fonti e definizioni dichiarate. Non è revisione legale né giudizio creditizio.
 
 ## Input
-Bilanci o prospetti identificati, periodo, valuta, perimetro (individuale o consolidato), fonti e data, dati dichiarati e ipotesi. Distinguere dato mancante da zero. Stati dal [vocabolario comune](https://github.com/aigconsulting/skills-core/blob/main/status-vocabulary.md).
+Bilanci o prospetti identificati, periodo, valuta, perimetro (individuale o consolidato), fonti e data, dati dichiarati e ipotesi. Distinguere dato mancante da zero. Stati dal [vocabolario comune](../references/status-vocabulary.md).
 
 ## Procedura
 1. **Contesto omogeneo.** Fissare soggetto, valuta (codice a tre lettere), periodo e perimetro come li indica l'utente: ciò che non indica è `null` (sezione «Dati non dedotti»), e un `null` esclude `COMPLETO`. Periodi, valute o perimetri diversi non si confrontano: segnalarli e fermarsi sulla parte non omogenea; con due valute la valuta del contesto è `null` e ogni indicatore `amount` ha come `unit` la sua valuta.
