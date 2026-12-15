@@ -1,6 +1,6 @@
 # Casi di prova (da eseguire con un agente)
 
-**Stato: eseguiti una volta con agente isolato, vedi eval-results.md.** Dati sintetici.
+**Stato: eseguiti con un agente e in prova cieca (2026-12-15), vedi [eval-results.md](eval-results.md); colonna Atteso allineata alla sezione Esiti dopo la prova cieca.** Dati sintetici.
 
 | # | Scenario | Atteso |
 |---|---|---|

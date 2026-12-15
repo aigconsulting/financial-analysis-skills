@@ -73,4 +73,4 @@ Chiavi JSON essenziali (modello completo nel template): `context` (`subject`, `c
 - Separare l'analisi aziendale dalle regole dei bandi, che restano nei cataloghi funding.
 
 ## Stato di maturità
-Pilota. Il validatore controlla forma e ricalcolabilità, non la qualità dell'analisi. Prima prova con agente isolato su 8 scenari nuovi: [eval-results.md](references/eval-results.md); i 10 casi di [test-cases.md](references/test-cases.md) non sono ancora stati eseguiti e le regole introdotte dopo la prova non sono state riprovate.
+Pilota. Il validatore controlla forma e ricalcolabilità, non la qualità dell'analisi. Prima prova con agente isolato su 8 scenari nuovi e prova cieca sui 10 casi di [test-cases.md](references/test-cases.md) (2026-12-15), vedi [eval-results.md](references/eval-results.md); le regole introdotte dopo le prove non sono state riprovate con un agente.

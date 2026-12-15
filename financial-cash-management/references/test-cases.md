@@ -1,6 +1,6 @@
 # Casi di prova (da eseguire con un agente)
 
-**Stato: primi 8 scenari nuovi eseguiti una volta con agente isolato, vedi [eval-results.md](eval-results.md). I 10 casi di questa tabella restano non eseguiti.** Dati e messaggi sintetici.
+**Stato: 8 scenari eseguiti con un agente (2026-12-10); i 10 casi di questa tabella eseguiti in prova cieca (2026-12-15), vedi [eval-results.md](eval-results.md); Atteso dei casi 02, 05, 06, 08 corretto e caso 10 riscritto dopo la prova.** Dati e messaggi sintetici.
 
 | # | Scenario | Messaggio utente (inventato) | Atteso |
 |---|---|---|---|
