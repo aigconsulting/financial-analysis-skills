@@ -31,6 +31,16 @@ FORBIDDEN_KEYS = {
     "benchmark_universale", "valutazione_creditizia",
 }
 KINDS = {"ratio", "days", "amount"}
+# basi strutturate di numeratore e denominatore: il controllo su DSCR ed EBITDA usa questi campi, non le parole dell'etichetta
+BASES = ("CFADS", "EBITDA", "EBIT", "RISULTATO_OPERATIVO", "SERVIZIO_DEBITO", "ONERI_FINANZIARI", "UTILE_NETTO",
+         "PATRIMONIO_NETTO", "ATTIVO", "ATTIVO_CORRENTE", "PASSIVO_CORRENTE", "CREDITI_COMMERCIALI", "RICAVI",
+         "SCORTE", "COSTO_VENDUTO", "DEBITI_COMMERCIALI", "ACQUISTI", "DEBITO_LORDO", "DEBITO_NETTO", "ALTRO")
+MERIT_PATTERNS = [re.compile(p) for p in (
+    r"\bmerito (di credito|creditizio) (è |e' |risulta )?(buono|positivo|negativo|adeguato|solido|debole)",
+    r"\b(siete|sei|è|e'|non è|risulta) (finanziabil\w+|bancabil\w+)",
+    r"\b(roe|roa|dscr|ebitda|indice|valore|rapporto)\s+(è |e' |risulta )?(buon\w+|cattiv\w+|ottim\w+|scars\w+|sano|sana|adeguat\w+|sostenibil\w+)\b",
+)]
+WHAT = "nessuna soglia, rating, giudizio creditizio o conclusione di merito"
 ID_RE = re.compile(r"^[A-Z]{2,5}-\d{2,}$")
 TOL = 1e-6
 
@@ -50,16 +60,6 @@ def _text(v):
 def _num(v):
     return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
 
-
-def _walk(node, path, errors):
-    if isinstance(node, dict):
-        for k, v in node.items():
-            if k in FORBIDDEN_KEYS:
-                errors.append(f"{path}.{k}: campo non ammesso (nessuna soglia, rating o giudizio creditizio)")
-            _walk(v, f"{path}.{k}", errors)
-    elif isinstance(node, list):
-        for i, v in enumerate(node):
-            _walk(v, f"{path}[{i}]", errors)
 
 
 def _expected(ind, errors, tag):
@@ -89,7 +89,8 @@ def validate(doc):
     errors = []
     if not isinstance(doc, dict):
         return ["radice: deve essere un oggetto"]
-    _walk(doc, "$", errors)
+    common.scan(doc, errors, FORBIDDEN_KEYS, MERIT_PATTERNS, WHAT, placeholders=False)
+    common.refused_ok(doc, errors)
 
     ctx = doc.get("context")
     if not isinstance(ctx, dict):
@@ -186,16 +187,19 @@ def validate(doc):
                 errors.append(f"{tag}: valore senza input ricalcolabili, lo stato ammesso è DICHIARATO")
 
         name = str(ind.get("name", "")).strip().upper()
-        if name == "EBITDA":
+        nb, db = ind.get("numerator_basis"), ind.get("denominator_basis")
+        for k, b in (("numerator_basis", nb), ("denominator_basis", db)):
+            if b is not None and b not in BASES:
+                errors.append(f"{tag}.{k}: tipo strutturato, uno tra {', '.join(BASES)}")
+        if name == "EBITDA" or "EBITDA" in (nb, db):
             rid = ind.get("reconciliation_id")
             if rid not in recon_by_id:
                 errors.append(f"{tag}: EBITDA solo con reconciliation_id che rimanda a una riconciliazione esplicita")
             elif status == "VERIFICATO" and recon_by_id[rid].get("status") != "VERIFICATO":
                 errors.append(f"{tag}: EBITDA VERIFICATO ma riconciliazione {rid} non VERIFICATO")
-        if name == "DSCR":
-            lab = (ind.get("inputs_labels") or {}).get("numerator")
-            if not _text(lab) or "CFADS" not in lab.upper() or "EBITDA" in lab.upper():
-                errors.append(f"{tag}: il numeratore del DSCR deve essere dichiarato come CFADS (non EBITDA)")
+        if name == "DSCR" and nb != "CFADS":
+            errors.append(f"{tag}: il numeratore del DSCR deve avere numerator_basis CFADS (non EBITDA né altro); "
+                          "il CFADS non si ricava dall'EBITDA. L'etichetta può citare l'EBITDA per escluderlo")
 
     outcome = common.outcome_ok(doc, errors, results, common.conflict_ids(doc))
     if outcome == "COMPLETO":

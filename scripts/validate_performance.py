@@ -66,10 +66,11 @@ MERIT_PATTERNS = [re.compile(p) for p in (
     r"\b(è|risulta|appare|sembra|sono|risultano) (migliorat\w+|peggiorat\w+|in miglioramento|in peggioramento|sana|sano|sane|sani|virtuos\w+|a rischio)\b",
     r"\bin (miglioramento|peggioramento|salute)\b", r"\b(sopra|sotto|al di sopra|al di sotto) (della |dei |del |la )?(media|benchmark|soglia|settore)\b",
     r"\bin linea con (le attese|il budget|il benchmark|il settore)\b", r"\bcriticit\w+",
-    r"\bvalutazione (positiva|negativa|complessiva)\b", r"\bgarantit[oaie]\b", r"\bgaranzia di (continuità|sostenibilità|liquidità|solvibilità)",
-    r"\bcontinuità aziendale\b", r"\bsi (raccomanda|consiglia)\b", r"\b(consigliamo|raccomandiamo)\b", r"\bconviene\b",
+    r"\bvalutazione (positiva|negativa|complessiva)\b",
+    r"\bcontinuit[àa] aziendale (è |e' |risulta |non è )?(garantit\w+|assicurat\w+|a rischio|compromess\w+|in dubbio)",
     r"\b(è|e'|non è|non e') sostenibile\b",
 )]
+WHAT = "nessuna soglia, rating, punteggio, giudizio, garanzia o consulenza"
 PLACEHOLDERS = {"", "n.d.", "nd", "n/a", "na", "tbd", "todo", "??", "?", "xxx", "da definire",
                 "da inserire", "-", "--", "placeholder", "null", "none", "tba", "n.a.", "n/d",
                 "non indicato", "non indicata", "non noto", "non nota", "non fornito", "non fornita",
@@ -106,22 +107,6 @@ def _period(v):
 def _same(a, b):
     return abs(a - b) <= max(TOL, 1e-9 * max(abs(a), abs(b)))
 
-
-def _walk(node, path, errors):
-    if isinstance(node, dict):
-        for k, v in node.items():
-            if k in FORBIDDEN_KEYS:
-                errors.append(f"{path}.{k}: campo non ammesso (nessuna soglia, rating, punteggio, giudizio, garanzia o consulenza)")
-            _walk(v, f"{path}.{k}", errors)
-    elif isinstance(node, list):
-        for i, v in enumerate(node):
-            _walk(v, f"{path}[{i}]", errors)
-    elif isinstance(node, str):
-        if node != "" and node.strip().lower() in PLACEHOLDERS:
-            errors.append(f"{path}: segnaposto {node!r} non ammesso come intero valore del campo (rifiutati: n.d., TBD, non indicato, ignoto, -, da confermare, ...); il dato mancante è null. Le frasi descrittive restano ammesse")
-        low = node.lower()
-        if any(p.search(low) for p in MERIT_PATTERNS):
-            errors.append(f"{path}: conclusione di merito, garanzia o raccomandazione non ammessa (la scheda riporta indicatori, confronti aritmetici ed evidenze mancanti, non giudizi)")
 
 
 def _conflict_sources(rec, tag, errors):
@@ -182,7 +167,8 @@ def validate(doc):
     errors = []
     if not isinstance(doc, dict):
         return ["radice: deve essere un oggetto"]
-    _walk(doc, "$", errors)
+    common.scan(doc, errors, FORBIDDEN_KEYS, MERIT_PATTERNS, WHAT)
+    common.refused_ok(doc, errors)
 
     ctx = doc.get("context")
     if not isinstance(ctx, dict):

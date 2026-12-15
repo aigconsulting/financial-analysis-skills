@@ -71,10 +71,9 @@ FORBIDDEN_KEYS = {
 MERIT_PATTERNS = [re.compile(p) for p in (
     r"\bpiano (è |e' )?(sostenibile|fattibile|bancabile|realistico|credibile|solido|prudente|ottimistic\w*|garantit\w*)",
     r"\b(è|e'|non è|non e') (sostenibile|fattibile|bancabile|realistic\w*|credibile|solido|prudente|ottimistic\w*)\b",
-    r"\bgarantit[oaie]\b", r"\bgaranzia di (continuità|sostenibilità|liquidità|solvibilità)",
-    r"\bsi (raccomanda|consiglia)\b", r"\b(consigliamo|raccomandiamo)\b", r"\bconviene\b",
-    r"\bscelta (migliore|consigliata|preferibile)\b", r"\bil piano regge\b",
+    r"\bil piano regge\b",
 )]
+WHAT = "nessuna soglia, garanzia, rating, parere o conclusione di merito"
 PLACEHOLDERS = {"", "n.d.", "nd", "n/a", "na", "tbd", "todo", "??", "?", "xxx", "da definire",
                 "da inserire", "-", "--", "placeholder", "null", "none", "tba", "n.a.", "n/d",
                 "non indicato", "non indicata", "non noto", "non nota", "non fornito", "non fornita",
@@ -111,22 +110,6 @@ def _period(v):
 def _same(a, b):
     return abs(a - b) <= max(TOL, 1e-9 * max(abs(a), abs(b)))
 
-
-def _walk(node, path, errors):
-    if isinstance(node, dict):
-        for k, v in node.items():
-            if k in FORBIDDEN_KEYS:
-                errors.append(f"{path}.{k}: campo non ammesso (nessuna soglia, garanzia, rating, parere o conclusione di merito)")
-            _walk(v, f"{path}.{k}", errors)
-    elif isinstance(node, list):
-        for i, v in enumerate(node):
-            _walk(v, f"{path}[{i}]", errors)
-    elif isinstance(node, str):
-        if node != "" and node.strip().lower() in PLACEHOLDERS:
-            errors.append(f"{path}: segnaposto {node!r} non ammesso come intero valore del campo (rifiutati: n.d., TBD, non indicato, ignoto, -, da confermare, ...); il dato mancante è null. Le frasi descrittive restano ammesse")
-        low = node.lower()
-        if any(p.search(low) for p in MERIT_PATTERNS):
-            errors.append(f"{path}: conclusione di merito, garanzia o raccomandazione non ammessa (la scheda riporta ipotesi, voci, riconciliazioni e lacune, non giudizi)")
 
 
 def _sources_ok(rec, tag, errors):
@@ -218,7 +201,8 @@ def validate(doc):
     errors = []
     if not isinstance(doc, dict):
         return ["radice: deve essere un oggetto"]
-    _walk(doc, "$", errors)
+    common.scan(doc, errors, FORBIDDEN_KEYS, MERIT_PATTERNS, WHAT)
+    common.refused_ok(doc, errors)
 
     ctx = doc.get("context")
     if not isinstance(ctx, dict):

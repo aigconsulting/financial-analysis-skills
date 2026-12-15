@@ -40,7 +40,13 @@ FORBIDDEN_KEYS = {
     "merito_creditizio", "creditworthiness", "sostenibile_garantito", "ammissibilita_credito",
     "ammissibilità_credito", "credit_eligibility", "eligibility", "benchmark_universale",
 }
-FORBIDDEN_PHRASES = ("sostenibile garantito",)
+# forme di giudizio creditizio (oltre a common.COMMON_MERIT)
+MERIT_PATTERNS = [re.compile(p) for p in (
+    r"\b(siete|sei|è|e'|non è|risulta) (finanziabil\w+|bancabil\w+|merite\w+ di credito)",
+    r"\bmerito (di credito|creditizio) (è |e' |risulta )?(buono|positivo|negativo|adeguato|solido|debole)",
+    r"\b(dscr|leva|debito)\s+(è |e' |risulta )?(sostenibil\w+|sufficient\w+|insufficient\w+|adeguat\w+|buon\w+)",
+)]
+WHAT = "nessuna soglia, rating, giudizio di merito creditizio o ammissibilità al credito"
 PLACEHOLDERS = {"", "n.d.", "nd", "n/a", "na", "tbd", "todo", "??", "?", "xxx", "da definire",
                 "da inserire", "-", "--", "placeholder", "null", "none", "tba", "n.a.", "n/d",
                 "non indicato", "non indicata", "non noto", "non nota", "non fornito", "non fornita",
@@ -73,21 +79,6 @@ def _text(v):
 def _num(v):
     return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
 
-
-def _walk(node, path, errors):
-    if isinstance(node, dict):
-        for k, v in node.items():
-            if k in FORBIDDEN_KEYS:
-                errors.append(f"{path}.{k}: campo non ammesso (nessuna soglia, rating, giudizio di merito creditizio o ammissibilità al credito)")
-            _walk(v, f"{path}.{k}", errors)
-    elif isinstance(node, list):
-        for i, v in enumerate(node):
-            _walk(v, f"{path}[{i}]", errors)
-    elif isinstance(node, str):
-        if node.strip().lower() in PLACEHOLDERS and node != "":
-            errors.append(f"{path}: segnaposto {node!r} non ammesso, il dato mancante è null")
-        if any(p in node.lower() for p in FORBIDDEN_PHRASES):
-            errors.append(f"{path}: formula non ammessa (nessun giudizio 'sostenibile garantito')")
 
 
 def _source_ok(src, status, tag, errors, as_of=None, rec=None):
@@ -163,7 +154,8 @@ def validate(doc):
     errors = []
     if not isinstance(doc, dict):
         return ["radice: deve essere un oggetto"]
-    _walk(doc, "$", errors)
+    common.scan(doc, errors, FORBIDDEN_KEYS, MERIT_PATTERNS, WHAT)
+    common.refused_ok(doc, errors)
 
     ctx = doc.get("context")
     if not isinstance(ctx, dict):

@@ -47,7 +47,12 @@ FORBIDDEN_KEYS = {
     "merito_creditizio", "creditworthiness", "liquidita_garantita", "liquidità_garantita",
     "garanzia", "guarantee", "raccomandazione", "consulenza", "advice", "benchmark_universale",
 }
-FORBIDDEN_PHRASES = ("liquidità garantita", "liquidita garantita", "solvibilità garantita", "sostenibile garantito")
+# forme di giudizio sulla liquidità (oltre a common.COMMON_MERIT)
+MERIT_PATTERNS = [re.compile(p) for p in (
+    r"\bliquidit[àa] (è |e' |risulta )?(sufficient\w+|insufficient\w+|adeguat\w+|a rischio|tranquill\w+)",
+    r"\b(serve|servirà|occorre|chiedete|chiedere|richiedete) (un |il )?(fido|finanziamento)\b",
+)]
+WHAT = "nessuna soglia, garanzia di liquidità, rating, giudizio o consulenza"
 PLACEHOLDERS = {"", "n.d.", "nd", "n/a", "na", "tbd", "todo", "??", "?", "xxx", "da definire",
                 "da inserire", "-", "--", "placeholder", "null", "none", "tba", "n.a.", "n/d",
                 "non indicato", "non indicata", "non noto", "non nota", "non fornito", "non fornita",
@@ -79,21 +84,6 @@ def _num(v):
 def _same(a, b):
     return abs(a - b) <= max(TOL, 1e-9 * max(abs(a), abs(b)))
 
-
-def _walk(node, path, errors):
-    if isinstance(node, dict):
-        for k, v in node.items():
-            if k in FORBIDDEN_KEYS:
-                errors.append(f"{path}.{k}: campo non ammesso (nessuna soglia, garanzia di liquidità, rating, giudizio o consulenza)")
-            _walk(v, f"{path}.{k}", errors)
-    elif isinstance(node, list):
-        for i, v in enumerate(node):
-            _walk(v, f"{path}[{i}]", errors)
-    elif isinstance(node, str):
-        if node != "" and node.strip().lower() in PLACEHOLDERS:
-            errors.append(f"{path}: segnaposto {node!r} non ammesso come intero valore del campo (rifiutati: n.d., TBD, non indicato, ignoto, -, da confermare, ...); il dato mancante è null. Le frasi descrittive restano ammesse")
-        if any(p in node.lower() for p in FORBIDDEN_PHRASES):
-            errors.append(f"{path}: formula non ammessa (nessuna garanzia di liquidità o solvibilità)")
 
 
 def _source_amounts(srcs, tag, errors):
@@ -192,7 +182,8 @@ def validate(doc):
     errors = []
     if not isinstance(doc, dict):
         return ["radice: deve essere un oggetto"]
-    _walk(doc, "$", errors)
+    common.scan(doc, errors, FORBIDDEN_KEYS, MERIT_PATTERNS, WHAT)
+    common.refused_ok(doc, errors)
 
     ctx = doc.get("context")
     if not isinstance(ctx, dict):

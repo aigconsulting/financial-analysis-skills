@@ -64,7 +64,21 @@ def same(a, b):
     return abs(a - b) <= max(TOL, 1e-9 * max(abs(a), abs(b)))
 
 
-def scan(doc, errors, forbidden_keys, merit_patterns, what):
+# conclusioni di merito, garanzie e raccomandazioni: comuni a tutte le skill (le skill aggiungono le proprie).
+# Scattano solo sulle forme di giudizio («liquidità garantita», «si consiglia», «conviene»), non su usi
+# legittimi («consiglio di amministrazione», «mutuo garantito da ipoteca», «presupposto della continuità aziendale»).
+COMMON_MERIT = [re.compile(p) for p in (
+    r"\b(liquidit[àa]|continuit[àa] aziendale|solvibilit[àa]|sostenibilit[àa]|rimborso|incasso|risultat\w+|rendimento)\s+"
+    r"(è |e' |sono |risulta |risultano |resta |rimane )?(garantit\w+|assicurat\w+)",
+    r"\bgaranzia di (continuit[àa]|sostenibilit[àa]|liquidit[àa]|solvibilit[àa]|rimborso|rendimento|incasso)",
+    r"\bsostenibile garantito\b",
+    r"\bsi (raccomanda|consiglia|suggerisce)\b", r"\b(consigliamo|raccomandiamo|suggeriamo|ti consiglio|vi consiglio)\b",
+    r"\bconviene\b", r"\b(scelta|opzione|soluzione|strumento) (migliore|consigliat\w+|preferibile|ottimal\w+)\b",
+    r"\b(il|la|lo) miglior[ei]?\b",
+)]
+
+
+def scan(doc, errors, forbidden_keys, merit_patterns, what, placeholders=True, units=False):
     """Campi vietati, segnaposti, conclusioni di merito, unità e valute.
 
     `refused_requests` è escluso: lì si riporta, testualmente, ciò che l'utente ha chiesto e la skill rifiuta.
@@ -81,19 +95,20 @@ def scan(doc, errors, forbidden_keys, merit_patterns, what):
             for i, v in enumerate(node):
                 walk(v, f"{path}[{i}]", key)
         elif isinstance(node, str):
-            if node != "" and node.strip().lower() in PLACEHOLDERS:
+            if placeholders and node != "" and node.strip().lower() in PLACEHOLDERS:
                 errors.append(f"{path}: segnaposto {node!r} non ammesso come intero valore del campo "
                               "(rifiutati: n.d., TBD, non indicato, ignoto, -, da confermare, ...); il dato mancante è null")
-            elif key in CURRENCY_KEYS and not CURRENCY_CODE_RE.match(node.strip()):
+            elif units and key in CURRENCY_KEYS and not CURRENCY_CODE_RE.match(node.strip()):
                 errors.append(f"{path}: valuta {node!r} non ammessa: codice a tre lettere maiuscole dichiarato dall'utente "
                               "o letto in un documento (es. EUR), altrimenti null con motivo; mai una frase")
-            elif key in UNIT_KEYS and UNKNOWN_RE.search(node):
+            elif units and key in UNIT_KEYS and UNKNOWN_RE.search(node):
                 errors.append(f"{path}: unità {node!r} non ammessa: un'unità o valuta ignota è null (con motivo), "
                               "mai una frase come 'valuta non indicata'")
             low = node.lower()
-            if any(p.search(low) for p in merit_patterns):
-                errors.append(f"{path}: {what} non ammesso nei testi della scheda (una richiesta dell'utente "
-                              "che la skill rifiuta va in refused_requests)")
+            hit = next((m for m in (p.search(low) for p in tuple(COMMON_MERIT) + tuple(merit_patterns)) if m), None)
+            if hit:
+                errors.append(f"{path}: {hit.group(0)!r}: conclusione di merito, garanzia o raccomandazione non ammessa "
+                              f"({what}); una richiesta dell'utente che la skill rifiuta va in refused_requests")
     walk(doc, "$", None)
 
 

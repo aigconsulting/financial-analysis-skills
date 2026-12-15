@@ -53,8 +53,21 @@ class ValidateAnalysis(unittest.TestCase):
         self.bad(a, "riconciliazione REC-02 non VERIFICATO")
 
     def test_dscr_numerator_must_be_cfads(self):
-        a = sample(); ind(a, "IND-05")["inputs_labels"]["numerator"] = "EBITDA"
-        self.bad(a, "CFADS (non EBITDA)")
+        a = sample(); ind(a, "IND-05")["numerator_basis"] = "EBITDA"
+        self.bad(a, "numerator_basis CFADS")
+        a = sample(); del ind(a, "IND-05")["numerator_basis"]
+        self.bad(a, "numerator_basis CFADS")
+
+    def test_label_may_name_ebitda_to_exclude_it(self):
+        # falso positivo della prova cieca (statement 04): l'etichetta cita l'EBITDA per escluderlo
+        a = sample(); ind(a, "IND-05")["inputs_labels"]["numerator"] = "CFADS (non fornito; l'EBITDA 610.000 non è utilizzabile come CFADS)"
+        self.assertEqual(validate(a), [])
+
+    def test_ebitda_basis_needs_reconciliation(self):
+        a = sample(); i = ind(a, "IND-02"); i["denominator_basis"] = "EBITDA"
+        self.bad(a, "EBITDA solo con reconciliation_id")
+        i["denominator_basis"] = "BOH"
+        self.bad(a, "tipo strutturato")
 
     def test_balance_sheet_must_balance(self):
         a = sample(); a["reconciliations"][0]["assets"] = 1100000

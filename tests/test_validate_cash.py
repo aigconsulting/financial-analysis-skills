@@ -325,7 +325,7 @@ class ValidateCash(unittest.TestCase):
             a = sample(); a[key] = 1
             self.bad(a, "campo non ammesso")
         a = sample(); a["gaps"][0]["item"] = "La liquidità garantita non è dimostrata"
-        self.bad(a, "nessuna garanzia")
+        self.bad(a, "conclusione di merito, garanzia")
 
     def test_duplicate_and_bad_ids(self):
         a = sample(); a["flows"][1]["id"] = "FLW-01"

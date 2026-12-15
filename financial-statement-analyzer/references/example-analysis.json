@@ -54,6 +54,8 @@
         "numerator": "utile netto",
         "denominator": "patrimonio netto medio"
       },
+      "numerator_basis": "UTILE_NETTO",
+      "denominator_basis": "PATRIMONIO_NETTO",
       "value": 0.12,
       "status": "VERIFICATO",
       "reason": null,
@@ -78,6 +80,8 @@
         "numerator": "attivo corrente",
         "denominator": "passivo corrente"
       },
+      "numerator_basis": "ATTIVO_CORRENTE",
+      "denominator_basis": "PASSIVO_CORRENTE",
       "value": 1.8,
       "status": "VERIFICATO",
       "reason": null,
@@ -146,6 +150,8 @@
         "numerator": "CFADS (non fornito)",
         "denominator": "servizio del debito"
       },
+      "numerator_basis": "CFADS",
+      "denominator_basis": "SERVIZIO_DEBITO",
       "value": null,
       "status": "MANCANTE",
       "reason": "CFADS e servizio del debito non forniti; il CFADS non si ricava dall'EBITDA",
