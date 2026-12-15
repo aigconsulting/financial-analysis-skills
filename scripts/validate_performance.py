@@ -18,11 +18,13 @@ import sys
 from datetime import date
 
 try:
-    from scripts.indicators import ratio, days
+    from scripts.indicators import ratio, days, average, delta
+    from scripts import common
 except ImportError:  # esecuzione diretta
     import os
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-    from indicators import ratio, days
+    from indicators import ratio, days, average, delta
+    import common
 
 STATUSES = (
     "VERIFICATO", "DICHIARATO", "DA_CONFERMARE", "NON_VERIFICABILE", "CONFLITTO_FONTI",
@@ -40,7 +42,13 @@ OPEN_GAP = ("MANCANTE", "DA_CONFERMARE", "NON_VERIFICABILE", "CONFLITTO_FONTI")
 INDICATIVE_STATUSES = ("DICHIARATO", "IPOTESI", "DA_CONFERMARE")
 INPUT_ITEMS = ("RICAVI", "UTILE_NETTO", "PATRIMONIO_NETTO_MEDIO", "RISULTATO_OPERATIVO", "ATTIVO_MEDIO", "ATTIVO_CORRENTE",
                "PASSIVO_CORRENTE", "CREDITI_COMMERCIALI_MEDI", "RICAVI_A_CREDITO", "SCORTE_MEDIE", "COSTO_VENDUTO",
-               "DEBITI_COMMERCIALI_MEDI", "ACQUISTI_A_CREDITO", "ALTRO")
+               "DEBITI_COMMERCIALI_MEDI", "ACQUISTI_A_CREDITO", "PATRIMONIO_NETTO", "ATTIVO_TOTALE",
+               "CREDITI_COMMERCIALI", "SCORTE", "DEBITI_COMMERCIALI", "RISULTATO_ANTE_IMPOSTE", "IMPOSTE", "ALTRO")
+# valore medio da due saldi (inizio e fine) con scripts/indicators.average: voce media <- voce di saldo
+AVERAGE_OF = {"PATRIMONIO_NETTO_MEDIO": "PATRIMONIO_NETTO", "ATTIVO_MEDIO": "ATTIVO_TOTALE",
+              "CREDITI_COMMERCIALI_MEDI": "CREDITI_COMMERCIALI", "SCORTE_MEDIE": "SCORTE",
+              "DEBITI_COMMERCIALI_MEDI": "DEBITI_COMMERCIALI"}
+CONTEXT_PERIOD_RE = re.compile(r"^\d{4}(-(0[1-9]|1[0-2]))?(/\d{4}(-(0[1-9]|1[0-2]))?)?$")
 # kind: (item numeratore, item denominatore, tipo, unità)
 KINDS = {
     "ROE": ("UTILE_NETTO", "PATRIMONIO_NETTO_MEDIO", "ratio", "rapporto"),
@@ -64,10 +72,11 @@ MERIT_PATTERNS = [re.compile(p) for p in (
     r"\b(è|risulta|appare|sembra|sono|risultano) (migliorat\w+|peggiorat\w+|in miglioramento|in peggioramento|sana|sano|sane|sani|virtuos\w+|a rischio)\b",
     r"\bin (miglioramento|peggioramento|salute)\b", r"\b(sopra|sotto|al di sopra|al di sotto) (della |dei |del |la )?(media|benchmark|soglia|settore)\b",
     r"\bin linea con (le attese|il budget|il benchmark|il settore)\b", r"\bcriticit\w+",
-    r"\bvalutazione (positiva|negativa|complessiva)\b", r"\bgarantit[oaie]\b", r"\bgaranzia di (continuità|sostenibilità|liquidità|solvibilità)",
-    r"\bcontinuità aziendale\b", r"\bsi (raccomanda|consiglia)\b", r"\b(consigliamo|raccomandiamo)\b", r"\bconviene\b",
+    r"\bvalutazione (positiva|negativa|complessiva)\b",
+    r"\bcontinuit[àa] aziendale (è |e' |risulta |non è )?(garantit\w+|assicurat\w+|a rischio|compromess\w+|in dubbio)",
     r"\b(è|e'|non è|non e') sostenibile\b",
 )]
+WHAT = "nessuna soglia, rating, punteggio, giudizio, garanzia o consulenza"
 PLACEHOLDERS = {"", "n.d.", "nd", "n/a", "na", "tbd", "todo", "??", "?", "xxx", "da definire",
                 "da inserire", "-", "--", "placeholder", "null", "none", "tba", "n.a.", "n/d",
                 "non indicato", "non indicata", "non noto", "non nota", "non fornito", "non fornita",
@@ -105,41 +114,16 @@ def _same(a, b):
     return abs(a - b) <= max(TOL, 1e-9 * max(abs(a), abs(b)))
 
 
-def _walk(node, path, errors):
-    if isinstance(node, dict):
-        for k, v in node.items():
-            if k in FORBIDDEN_KEYS:
-                errors.append(f"{path}.{k}: campo non ammesso (nessuna soglia, rating, punteggio, giudizio, garanzia o consulenza)")
-            _walk(v, f"{path}.{k}", errors)
-    elif isinstance(node, list):
-        for i, v in enumerate(node):
-            _walk(v, f"{path}[{i}]", errors)
-    elif isinstance(node, str):
-        if node != "" and node.strip().lower() in PLACEHOLDERS:
-            errors.append(f"{path}: segnaposto {node!r} non ammesso come intero valore del campo (rifiutati: n.d., TBD, non indicato, ignoto, -, da confermare, ...); il dato mancante è null. Le frasi descrittive restano ammesse")
-        low = node.lower()
-        if any(p.search(low) for p in MERIT_PATTERNS):
-            errors.append(f"{path}: conclusione di merito, garanzia o raccomandazione non ammessa (la scheda riporta indicatori, confronti aritmetici ed evidenze mancanti, non giudizi)")
-
 
 def _conflict_sources(rec, tag, errors):
-    srcs = rec.get("sources")
-    good = [s for s in srcs if isinstance(s, dict) and _text(s.get("ref")) and _iso(s.get("date"))] if isinstance(srcs, list) else []
-    if len({s["ref"].strip().lower() for s in good}) < 2:
-        errors.append(f"{tag}.sources: CONFLITTO_FONTI richiede almeno due fonti documentali distinte, ciascuna con ref e date ISO")
+    common.conflict_ok(rec, tag, errors)
 
 
-def _source_ok(src, status, tag, errors):
-    ok_ref = isinstance(src, dict) and _text(src.get("ref"))
-    if status == "VERIFICATO":
-        if not (ok_ref and _iso(src.get("date")) and src.get("examined") is True):
-            errors.append(f"{tag}.source: VERIFICATO richiede ref, date ISO ed examined=true (fonte esaminata e datata); "
-                          "altrimenti usare DICHIARATO. Stati ammessi: " + STATUS_LIST)
-    elif status == "DICHIARATO":
-        if not ok_ref:
-            errors.append(f"{tag}.source: DICHIARATO richiede il riferimento alla fonte (source.ref, messaggio e data). Stati ammessi: " + STATUS_LIST)
-        elif src.get("date") is not None and not _iso(src.get("date")):
-            errors.append(f"{tag}.source.date: data ISO oppure null")
+def _source_ok(src, status, tag, errors, as_of=None, rec=None):
+    """Regole comuni (scripts/common.py): VERIFICATO con documento esaminato e datato non dopo as_of; DICHIARATO con ref
+    (data null ammessa con motivo); DECISIONE_APPROVATA con ref e data dell'atto di approvazione."""
+    reason_ok = rec is None or _text(rec.get("reason")) or _text(rec.get("note"))
+    common.source_ok(src, status, tag, errors, as_of, reason_ok)
 
 
 def _list(doc, key, errors):
@@ -170,6 +154,44 @@ def _usable(rec):
     return rec.get("status") in USABLE and _num(rec.get("value")) and not rec.get("indicative")
 
 
+def _average_ok(i, inputs, errors, results):
+    t, pair = i["id"], i.get("average_of")
+    if pair is None:
+        return
+    want = AVERAGE_OF.get(i.get("item"))
+    if want is None:
+        errors.append(f"{t}.average_of: solo per voci medie ({', '.join(AVERAGE_OF)})")
+        return
+    if not isinstance(pair, list) or len(pair) != 2 or any(x not in inputs for x in pair) or pair[0] == pair[1]:
+        errors.append(f"{t}.average_of: due id INP-nn distinti di saldi {want} (inizio e fine periodo)")
+        return
+    a, b = (inputs[x] for x in pair)
+    why = []
+    for x in (a, b):
+        if x.get("item") != want:
+            why.append(f"{x['id']} è {x.get('item')}, serve {want}")
+        elif not _usable(x):
+            why.append(f"{x['id']} con valore null, indicativo o stato non ammesso")
+        elif (x.get("currency") or "") != (i.get("currency") or ""):
+            why.append(f"{x['id']} in valuta diversa")
+    if not why and a.get("period") == b.get("period"):
+        why.append("i due saldi hanno lo stesso periodo (servono inizio e fine)")
+    if why:
+        if i.get("value") is not None:
+            errors.append(f"{t}.value: medio non calcolabile ({'; '.join(why)}); il valore deve essere null "
+                          "(con il solo saldo di chiusura il medio resta MANCANTE)")
+        if i.get("status") not in NO_DATA or not _text(i.get("reason")):
+            errors.append(f"{t}: medio non calcolabile, richiesti uno stato tra {NO_DATA_LIST} e reason")
+        return
+    exp = average(a["value"], b["value"])
+    results.append(t)
+    if not _num(i.get("value")) or not _same(i["value"], exp):
+        errors.append(f"{t}.value: {i.get('value')!r} diverso dalla media ricalcolata {exp!r} ({pair[0]}, {pair[1]}; motore: average)")
+    want_status = RANK_NAME[min(RANK[a["status"]], RANK[b["status"]])]
+    if i.get("status") != want_status:
+        errors.append(f"{t}.status: {i.get('status')!r}, atteso {want_status} (stato del saldo più debole)")
+
+
 def _ival(ind):
     """Valore numerico di un indicatore (calcolato o dichiarato), oppure None."""
     if ind.get("origin") == "DICHIARATO":
@@ -186,7 +208,8 @@ def validate(doc):
     errors = []
     if not isinstance(doc, dict):
         return ["radice: deve essere un oggetto"]
-    _walk(doc, "$", errors)
+    common.scan(doc, errors, FORBIDDEN_KEYS, MERIT_PATTERNS, WHAT, units=True)
+    common.refused_ok(doc, errors)
 
     ctx = doc.get("context")
     if not isinstance(ctx, dict):
@@ -198,24 +221,23 @@ def validate(doc):
     cur_raw = ctx.get("currency")
     if _text(cur_raw) and not CURRENCY_CODE_RE.match(cur_raw.strip()):
         errors.append("context.currency: codice a tre lettere maiuscole (es. EUR) oppure null")
-    if "period" not in ctx or (ctx.get("period") is not None and not _period(ctx.get("period"))):
-        errors.append("context.period: periodo YYYY o YYYY-MM oppure null se non indicato (mai testo libero)")
+    if "period" not in ctx or (ctx.get("period") is not None and not (isinstance(ctx.get("period"), str) and CONTEXT_PERIOD_RE.match(ctx["period"]))):
+        errors.append("context.period: periodo YYYY o YYYY-MM, oppure intervallo YYYY/YYYY se la scheda copre più esercizi, "
+                      "oppure null se non indicato (mai testo libero)")
     per = ctx.get("perimeter")
     if "perimeter" not in ctx or (per is not None and not _text(per)):
         errors.append("context.perimeter: testo oppure null se ignoto")
     if not _iso(ctx.get("as_of")):
-        errors.append("context.as_of: data ISO richiesta")
+        errors.append("context.as_of: data ISO richiesta (data del messaggio dell'utente)")
+    as_of = ctx.get("as_of") if _iso(ctx.get("as_of")) else None
+    common.context_ok(ctx, errors, ("subject", "perimeter"))
     ctx_unknown = [f for f in ("subject", "currency", "period") if ctx.get(f) is None]
     perimeter_unknown = per is None or (isinstance(per, str) and per.strip().lower() in UNKNOWN_PERIMETER)
     cur_ctx = cur_raw.strip().upper() if _text(cur_raw) else None
-    as_of_m = ctx["as_of"][:7] if _iso(ctx.get("as_of")) else None
 
     outcome = doc.get("outcome")
-    if outcome not in OUTCOMES:
-        errors.append(f"outcome: {outcome!r} non valido; esiti ammessi: {OUTCOME_LIST}")
-    else:
-        if outcome != "COMPLETO" and not _text(doc.get("outcome_reason")):
-            errors.append(f"outcome_reason: motivo richiesto per un esito non COMPLETO (esiti: {OUTCOME_LIST})")
+    results = []
+    if outcome in OUTCOMES:
         if outcome == "COMPLETO" and perimeter_unknown:
             errors.append("outcome: COMPLETO incompatibile con perimetro ignoto (context.perimeter null); usare PARZIALE o BLOCCATO_DA_DATI")
         if outcome == "COMPLETO" and ctx_unknown:
@@ -265,7 +287,7 @@ def validate(doc):
         if status == "CONFLITTO_FONTI":
             _conflict_sources(i, t, errors)
         else:
-            _source_ok(i.get("source"), status, t, errors)
+            _source_ok(i.get("source"), status, t, errors, as_of, i)
         fc, sc = i.get("forecast"), i.get("scenario")
         if not isinstance(fc, bool):
             errors.append(f"{t}.forecast: true/false richiesto (una previsione è IPOTESI)")
@@ -274,13 +296,17 @@ def validate(doc):
                 errors.append(f"{t}: un dato previsto (forecast true) ha stato IPOTESI, non {status} (salvo valore null con stato {NO_DATA_LIST})")
             if not fc and status == "IPOTESI":
                 errors.append(f"{t}: stato IPOTESI richiede forecast true")
-            if not fc and _period(i.get("period")) and as_of_m and i["period"][:7] > as_of_m:
-                errors.append(f"{t}.forecast: il periodo {i['period']} è successivo alla data di riferimento {ctx['as_of']}; è una previsione (forecast true, IPOTESI)")
+            if not fc and _period(i.get("period")) and as_of and common.period_end(i["period"]) > as_of:
+                errors.append(f"{t}.forecast: il periodo {i['period']} non è concluso alla data di riferimento {ctx['as_of']} (termina il {common.period_end(i['period'])}): è una previsione (forecast true, IPOTESI)")
         if sc is not None:
             if not _text(sc):
                 errors.append(f"{t}.scenario: etichetta di testo oppure assente/null (base)")
             elif not (fc is True and (status == "IPOTESI" or v is None)):
                 errors.append(f"{t}: un dato di scenario ha forecast true e stato IPOTESI (parametri forniti dall'utente)")
+
+    # valori medi da due saldi dichiarati (motore: average); con un solo saldo il medio resta MANCANTE
+    for i in inputs.values():
+        _average_ok(i, inputs, errors, results)
 
     # indicatori
     inds = _ids(_list(doc, "indicators", errors), "indicators", "IND", errors)
@@ -321,7 +347,7 @@ def validate(doc):
             if (fc or sc is not None) and status != "IPOTESI":
                 errors.append(f"{t}: un indicatore previsto o di scenario ha stato IPOTESI, non {status}")
             if status == "VERIFICATO" or status == "DICHIARATO":
-                _source_ok(dv.get("source"), status, f"{t}.declared_value", errors)
+                _source_ok(dv.get("source"), status, f"{t}.declared_value", errors, as_of, ind)
             elif status == "IPOTESI" and not (isinstance(dv.get("source"), dict) and _text(dv["source"].get("ref"))):
                 errors.append(f"{t}.declared_value.source: riferimento (messaggio/data) richiesto")
         elif origin == "CALCOLATO":
@@ -357,12 +383,23 @@ def validate(doc):
                     bad.append(role)
             if bad or len(ins) < 2:
                 continue
-            reasons = []
+            reasons, null_currency = [], False
+            if cur_ctx is None:
+                # valuta mai dedotta: due input senza valuta valgono solo se dalla stessa fonte (rapporto adimensionale),
+                # con stato al più DICHIARATO e una lacuna EVD sulla valuta
+                refs = {((src.get("source") or {}).get("ref") or "").strip().lower() for src in ins}
+                if any(src.get("currency") is not None for src in ins) or len(refs) != 1 or "" in refs:
+                    reasons.append("valuta del contesto null: input non omogenei (valute dichiarate o fonti diverse)")
+                else:
+                    null_currency = True
+            else:
+                for src in ins:
+                    if (src.get("currency") or "").strip().upper() != cur_ctx:
+                        reasons.append(f"{src['id']} in valuta non omogenea o ignota")
             for src in ins:
-                if (src.get("currency") or "").strip().upper() != (cur_ctx or ""):
-                    reasons.append(f"{src['id']} in valuta non omogenea o ignota")
                 if not _usable(src):
                     reasons.append(f"{src['id']} con valore null, indicativo o stato non ammesso")
+            engine_na = False
             if mode == "days" and pd is None:
                 reasons.append("period_days non indicato")
             expected = None
@@ -374,11 +411,17 @@ def validate(doc):
                     expected = None
                 if expected is None:
                     reasons.append("denominatore non positivo o saldo negativo")
+                    engine_na = True
+                results.append(t)
             if expected is None:
                 if ind.get("value") is not None:
                     errors.append(f"{t}.value: indicatore non calcolabile ({'; '.join(reasons)}); il valore deve essere null (non 0)")
-                if status not in ("MANCANTE", "NON_APPLICABILE") or not _text(ind.get("reason")):
-                    errors.append(f"{t}: non calcolabile, richiesti stato MANCANTE o NON_APPLICABILE e reason")
+                input_na = any(src.get("status") == "NON_APPLICABILE" for src in ins)
+                allowed = ("NON_APPLICABILE",) if engine_na else (("MANCANTE", "NON_APPLICABILE") if input_na else ("MANCANTE",))
+                if status not in allowed or not _text(ind.get("reason")):
+                    errors.append(f"{t}: non calcolabile ({'; '.join(reasons)}), richiesti stato {' o '.join(allowed)} e reason "
+                                  "(NON_APPLICABILE con input noti e denominatore non positivo o input non applicabile; "
+                                  "MANCANTE se manca un input)")
             else:
                 if not _num(ind.get("value")) or not _same(ind["value"], expected):
                     errors.append(f"{t}.value: {ind.get('value')!r} diverso dal valore ricalcolato {expected!r}")
@@ -387,9 +430,15 @@ def validate(doc):
                     weakest = 0
                     if not fc:
                         errors.append(f"{t}.forecast: true richiesto quando un input è previsto o di scenario")
+                if null_currency:
+                    weakest = min(weakest, RANK["DICHIARATO"])
+                    if not any(isinstance(g, dict) and t in (g.get("refs") or []) and g.get("status") in OPEN_GAP
+                               for g in (doc.get("evidence_gaps") or [])):
+                        errors.append(f"{t}: calcolato con valuta ignota (contesto e input null): serve una lacuna EVD aperta "
+                                      "che lo richiami e chieda la valuta")
                 want = RANK_NAME[weakest]
                 if status != want:
-                    errors.append(f"{t}.status: {status!r}, atteso {want} (lo stato è quello dell'input più debole; una previsione o uno scenario lo rende IPOTESI)")
+                    errors.append(f"{t}.status: {status!r}, atteso {want} (lo stato è quello dell'input più debole; una previsione o uno scenario lo rende IPOTESI; con valuta ignota al più DICHIARATO)")
         else:
             errors.append(f"{t}.origin: CALCOLATO oppure DICHIARATO")
 
@@ -473,10 +522,12 @@ def validate(doc):
         if not structural:
             continue
         if cur_val is not None and ref_val is not None and homogeneous_ok and ref_rank is not None:
-            delta = cur_val - ref_val
-            direction = "UGUALE" if abs(delta) <= TOL else ("SUPERIORE" if delta > 0 else "INFERIORE")
-            if not _num(c.get("delta")) or not _same(c["delta"], delta):
-                errors.append(f"{t}.delta: {c.get('delta')!r} diverso dal valore ricalcolato {delta!r} (indicatore meno riferimento)")
+            if _num(c.get("delta")):
+                results.append(t)
+            diff = delta(cur_val, ref_val)
+            direction = "UGUALE" if abs(diff) <= TOL else ("SUPERIORE" if diff > 0 else "INFERIORE")
+            if not _num(c.get("delta")) or not _same(c["delta"], diff):
+                errors.append(f"{t}.delta: {c.get('delta')!r} diverso dal valore ricalcolato {diff!r} (indicatore meno riferimento; motore: delta)")
             if c.get("direction") != direction:
                 errors.append(f"{t}.direction: {c.get('direction')!r}, atteso {direction}")
             want = RANK_NAME[min(cur_rank, ref_rank)]
@@ -498,7 +549,7 @@ def validate(doc):
         if rc.get("status") == "CONFLITTO_FONTI":
             _conflict_sources(rc, rid, errors)
         else:
-            _source_ok(rc.get("source"), rc.get("status"), rid, errors)
+            _source_ok(rc.get("source"), rc.get("status"), rid, errors, as_of, rc)
     allids = set(inputs) | set(inds) | set(cmps) | set(recon)
     gaps = _list(doc, "evidence_gaps", errors)
     _ids(gaps, "evidence_gaps", "EVD", errors)
@@ -542,10 +593,9 @@ def validate(doc):
         for rc in recon.values():
             if rc.get("status") in OPEN_GAP:
                 errors.append(f"outcome: COMPLETO incompatibile con riconciliazione non confermata ({rc['id']}: {rc.get('status')})")
-    if outcome in ("BLOCCATO_DA_DATI", "BLOCCATO_DA_FONTI"):
-        for x in inds.values():
-            if _ival(x) is not None:
-                errors.append(f"outcome: {outcome} incompatibile con l'indicatore {x['id']} calcolato o dichiarato; con almeno un indicatore l'esito è PARZIALE (il dato o la fonte mancante resta tra le lacune)")
+    common.outcome_ok(doc, errors, results, common.conflict_ids(doc))
+    if outcome == "COMPLETO":
+        common.complete_sweep(doc, errors)
     return errors
 
 

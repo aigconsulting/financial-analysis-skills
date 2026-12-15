@@ -19,6 +19,15 @@ import re
 import sys
 from datetime import date
 
+try:
+    from scripts.indicators import total, net_position
+    from scripts import common
+except ImportError:  # esecuzione diretta
+    import os
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from indicators import total, net_position
+    import common
+
 STATUSES = (
     "VERIFICATO", "DICHIARATO", "DA_CONFERMARE", "NON_VERIFICABILE", "CONFLITTO_FONTI",
     "IPOTESI", "PROPOSTA", "DECISIONE_APPROVATA", "MANCANTE", "NON_APPLICABILE",
@@ -40,7 +49,12 @@ FORBIDDEN_KEYS = {
     "merito_creditizio", "creditworthiness", "liquidita_garantita", "liquidità_garantita",
     "garanzia", "guarantee", "raccomandazione", "consulenza", "advice", "benchmark_universale",
 }
-FORBIDDEN_PHRASES = ("liquidità garantita", "liquidita garantita", "solvibilità garantita", "sostenibile garantito")
+# forme di giudizio sulla liquidità (oltre a common.COMMON_MERIT)
+MERIT_PATTERNS = [re.compile(p) for p in (
+    r"\bliquidit[àa] (è |e' |risulta )?(sufficient\w+|insufficient\w+|adeguat\w+|a rischio|tranquill\w+)",
+    r"\b(serve|servirà|occorre|chiedete|chiedere|richiedete) (un |il )?(fido|finanziamento)\b",
+)]
+WHAT = "nessuna soglia, garanzia di liquidità, rating, giudizio o consulenza"
 PLACEHOLDERS = {"", "n.d.", "nd", "n/a", "na", "tbd", "todo", "??", "?", "xxx", "da definire",
                 "da inserire", "-", "--", "placeholder", "null", "none", "tba", "n.a.", "n/d",
                 "non indicato", "non indicata", "non noto", "non nota", "non fornito", "non fornita",
@@ -73,21 +87,6 @@ def _same(a, b):
     return abs(a - b) <= max(TOL, 1e-9 * max(abs(a), abs(b)))
 
 
-def _walk(node, path, errors):
-    if isinstance(node, dict):
-        for k, v in node.items():
-            if k in FORBIDDEN_KEYS:
-                errors.append(f"{path}.{k}: campo non ammesso (nessuna soglia, garanzia di liquidità, rating, giudizio o consulenza)")
-            _walk(v, f"{path}.{k}", errors)
-    elif isinstance(node, list):
-        for i, v in enumerate(node):
-            _walk(v, f"{path}[{i}]", errors)
-    elif isinstance(node, str):
-        if node != "" and node.strip().lower() in PLACEHOLDERS:
-            errors.append(f"{path}: segnaposto {node!r} non ammesso come intero valore del campo (rifiutati: n.d., TBD, non indicato, ignoto, -, da confermare, ...); il dato mancante è null. Le frasi descrittive restano ammesse")
-        if any(p in node.lower() for p in FORBIDDEN_PHRASES):
-            errors.append(f"{path}: formula non ammessa (nessuna garanzia di liquidità o solvibilità)")
-
 
 def _source_amounts(srcs, tag, errors):
     """Importo riportato da ciascuna fonte in conflitto (opzionale, mai usato nei calcoli)."""
@@ -104,20 +103,14 @@ def _source_amounts(srcs, tag, errors):
         errors.append(f"{tag}.sources: gli importi riportati dalle fonti coincidono, non c'è conflitto")
 
 
-def _source_ok(src, status, tag, errors):
-    ok_ref = isinstance(src, dict) and _text(src.get("ref"))
-    if status == "VERIFICATO":
-        if not (ok_ref and _iso(src.get("date")) and src.get("examined") is True):
-            errors.append(f"{tag}.source: VERIFICATO richiede ref, date ISO ed examined=true (fonte esaminata e datata); "
-                          "altrimenti usare DICHIARATO. Stati ammessi: " + STATUS_LIST)
-    elif status == "DICHIARATO":
-        if not ok_ref:
-            errors.append(f"{tag}.source: DICHIARATO richiede il riferimento alla fonte (source.ref, messaggio e data). Stati ammessi: " + STATUS_LIST)
-        elif src.get("date") is not None and not _iso(src.get("date")):
-            errors.append(f"{tag}.source.date: data ISO oppure null")
+def _source_ok(src, status, tag, errors, as_of=None, rec=None):
+    """Regole comuni (scripts/common.py): VERIFICATO con documento esaminato e datato non dopo as_of; DICHIARATO con ref
+    (data null ammessa con motivo); DECISIONE_APPROVATA con ref e data dell'atto di approvazione."""
+    reason_ok = rec is None or _text(rec.get("reason")) or _text(rec.get("note"))
+    common.source_ok(src, status, tag, errors, as_of, reason_ok)
 
 
-def _record(rec, tag, nullable, errors, optional=()):
+def _record(rec, tag, nullable, errors, optional=(), as_of=None):
     """Controlli comuni a saldi e flussi. Restituisce True se ci sono null."""
     status = rec.get("status")
     if status not in STATUSES:
@@ -155,7 +148,7 @@ def _record(rec, tag, nullable, errors, optional=()):
             errors.append(f"{tag}.sources: CONFLITTO_FONTI richiede almeno due fonti documentali distinte, ciascuna con ref e date ISO")
         _source_amounts(srcs, tag, errors)
     else:
-        _source_ok(rec.get("source"), status, tag, errors)
+        _source_ok(rec.get("source"), status, tag, errors, as_of, rec)
     return has_null
 
 
@@ -191,7 +184,8 @@ def validate(doc):
     errors = []
     if not isinstance(doc, dict):
         return ["radice: deve essere un oggetto"]
-    _walk(doc, "$", errors)
+    common.scan(doc, errors, FORBIDDEN_KEYS, MERIT_PATTERNS, WHAT, units=True)
+    common.refused_ok(doc, errors)
 
     ctx = doc.get("context")
     if not isinstance(ctx, dict):
@@ -213,18 +207,16 @@ def validate(doc):
     elif hz["start"] and hz["end"] and hz["start"] > hz["end"]:
         errors.append("context.horizon: start successivo a end")
     if not _iso(ctx.get("as_of")):
-        errors.append("context.as_of: data ISO richiesta")
+        errors.append("context.as_of: data ISO richiesta (data del messaggio dell'utente)")
+    as_of = ctx.get("as_of") if _iso(ctx.get("as_of")) else None
+    common.context_ok(ctx, errors, ("subject", "period", "perimeter"))
     ctx_unknown = [f for f in ("subject", "currency", "period") if ctx.get(f) is None]
     ctx_unknown += [f"horizon.{k}" for k in ("start", "end") if hz.get(k) is None]
     perimeter_unknown = per is None or (isinstance(per, str) and per.strip().lower() in UNKNOWN_PERIMETER)
     cur_ctx = cur_ctx_raw.strip().upper() if _text(cur_ctx_raw) else None
 
     outcome = doc.get("outcome")
-    if outcome not in OUTCOMES:
-        errors.append(f"outcome: {outcome!r} non valido; esiti ammessi: {OUTCOME_LIST}")
-    else:
-        if outcome != "COMPLETO" and not _text(doc.get("outcome_reason")):
-            errors.append(f"outcome_reason: motivo richiesto per un esito non COMPLETO (esiti: {OUTCOME_LIST})")
+    if outcome in OUTCOMES:
         if outcome == "COMPLETO" and perimeter_unknown:
             errors.append("outcome: COMPLETO incompatibile con perimetro ignoto (context.perimeter null); usare PARZIALE o BLOCCATO_DA_DATI")
         if outcome == "COMPLETO" and ctx_unknown:
@@ -239,6 +231,8 @@ def validate(doc):
             errors.append(f"{t}.account: conto o cassa oppure null se non indicato (mai un segnaposto)")
         elif b.get("account") is None and not _text(b.get("reason")):
             errors.append(f"{t}.reason: conto null, motivo richiesto")
+        if b.get("perimeter") is not None and not _text(b.get("perimeter")):
+            errors.append(f"{t}.perimeter: perimetro del singolo saldo come dichiarato (es. società, conto di gruppo) oppure null")
         cur = b.get("currency")
         if "currency" not in b or (cur is not None and not _text(cur)):
             errors.append(f"{t}.currency: valuta del saldo oppure null se non indicata")
@@ -260,15 +254,20 @@ def validate(doc):
                 errors.append(f"{t}.reason: saldo previsto, motivo richiesto (previsione, non saldo)")
         elif future:
             errors.append(f"{t}.balance_date: un saldo non può essere successivo alla data di riferimento; una cassa futura si registra come previsione (forecast true, stato IPOTESI o DA_CONFERMARE)")
-        _record(b, t, ("amount", "balance_date"), errors)
+        # saldo senza data: registrabile (anche DICHIARATO, con motivo), ma non entra in nessun calcolo
+        if b.get("balance_date") is None and not _text(b.get("reason")):
+            errors.append(f"{t}.reason: saldo senza data (balance_date null), motivo richiesto; non entra nei calcoli")
+        _record(b, t, ("amount",), errors, optional=("balance_date",), as_of=as_of)
 
     # incassi e pagamenti attesi
     flows = _list(doc, "flows", errors)
     flw = _ids(flows, "flows", "FLW", errors)
     for f in flw.values():
         t = f["id"]
-        if f.get("direction") not in DIRECTIONS:
-            errors.append(f"{t}.direction: uno tra {', '.join(DIRECTIONS)}")
+        if f.get("direction") is None and f.get("status") == "NON_APPLICABILE":
+            pass  # categoria dichiarata assente («nessun affitto»): direzione non necessaria, il flusso non entra in nessuna posizione
+        elif f.get("direction") not in DIRECTIONS:
+            errors.append(f"{t}.direction: uno tra {', '.join(DIRECTIONS)} (null solo per un flusso NON_APPLICABILE: categoria dichiarata assente)")
         if "category" not in f or (f.get("category") is not None and f.get("category") not in CATEGORIES):
             errors.append(f"{t}.category: una tra {CATEGORIES_LIST}, oppure null se l'utente non la indica (ALTRO solo se dichiarato)")
         elif f.get("category") is None and not _text(f.get("reason")):
@@ -307,11 +306,27 @@ def validate(doc):
         dd = f.get("due_date")
         if _iso(dd) and hz.get("start") and hz.get("end") and not (hz["start"] <= dd <= hz["end"]):
             errors.append(f"{t}.due_date: fuori dall'orizzonte {hz['start']} / {hz['end']}")
+        # movimento avvenuto: VERIFICATO solo con prova del movimento (estratto esaminato), mai per un flusso futuro
+        st_ = f.get("settled")
+        if st_ is not None and not isinstance(st_, bool):
+            errors.append(f"{t}.settled: true/false oppure assente")
+            st_ = None
+        src_ = f.get("source") if isinstance(f.get("source"), dict) else {}
+        if st_ is True:
+            if f.get("forecast") is not False:
+                errors.append(f"{t}: un movimento avvenuto (settled true) non è una previsione: forecast false")
+            if not (_iso(dd) and as_of and dd <= as_of):
+                errors.append(f"{t}.due_date: un movimento avvenuto (settled true) ha la data del movimento, non successiva alla data di riferimento {as_of}")
+            elif f.get("status") == "VERIFICATO" and _iso(src_.get("date")) and dd > src_["date"]:
+                errors.append(f"{t}: movimento del {dd} successivo alla data del documento che lo prova ({src_['date']})")
+        if f.get("status") == "VERIFICATO" and st_ is not True:
+            errors.append(f"{t}: un flusso VERIFICATO richiede settled true (movimento già avvenuto e provato da un documento esaminato, "
+                          "es. estratto conto); un incasso o pagamento futuro rispetto alla data di riferimento è IPOTESI o DICHIARATO")
         # scadenza: due_date null ammesso se il flusso è assegnato a un periodo dichiarato (nessun giorno inventato)
         if f.get("period") is None:
-            _record(f, t, ("amount", "due_date"), errors)
+            _record(f, t, ("amount", "due_date"), errors, as_of=as_of)
         else:
-            _record(f, t, ("amount",), errors, optional=("due_date",))
+            _record(f, t, ("amount",), errors, optional=("due_date",), as_of=as_of)
 
     # posizione netta per periodo
     poss = _list(doc, "positions", errors)
@@ -352,6 +367,9 @@ def validate(doc):
                     inputs_ok = False
                 elif not _usable(src):
                     errors.append(f"{t}: saldo {ob} non utilizzabile (importo null, indicativo o stato non ammesso); la posizione non si calcola, opening null")
+                    inputs_ok = False
+                elif src.get("balance_date") is None:
+                    errors.append(f"{t}: saldo {ob} senza data (balance_date null): non apre una posizione, opening null")
                     inputs_ok = False
                 elif (src.get("currency") or "").strip().upper() != (cur_ctx or ""):
                     errors.append(f"{t}: saldo {ob} in valuta non omogenea o ignota; opening null")
@@ -412,12 +430,16 @@ def validate(doc):
             elif v is None:
                 pass
             else:
-                exp = sum(x["amount"] for x in groups[d])
+                exp = total(x["amount"] for x in groups[d])
                 if not _same(v, exp):
                     errors.append(f"{t}.{field}: {v!r} diverso dalla somma dei flussi referenziati {exp!r}")
         if p.get("opening") is None or p.get("inflows") is None or p.get("outflows") is None:
             if closing is not None:
                 errors.append(f"{t}.closing: input mancanti, il saldo finale deve essere null (non 0)")
+            partial = [k for k in ("opening", "inflows", "outflows") if p.get(k) is not None]
+            if partial:
+                errors.append(f"{t}: posizione non calcolata (closing null): anche {', '.join(partial)} devono essere null "
+                              "(nessun parziale in una posizione incompleta; i dati restano nei saldi e nei flussi)")
             if status not in NO_DATA or not _text(p.get("reason")):
                 errors.append(f"{t}: input mancanti, richiesti uno stato tra {NO_DATA_LIST} e reason")
         elif not inputs_ok:
@@ -425,7 +447,7 @@ def validate(doc):
         else:
             if cur_ctx is None or (p.get("currency") or "").strip().upper() != cur_ctx:
                 errors.append(f"{t}.currency: la posizione netta si calcola solo nella valuta del contesto dichiarata dall'utente (closing null altrimenti)")
-            exp = p["opening"] + p["inflows"] - p["outflows"]
+            exp = net_position(p["opening"], p["inflows"], p["outflows"])
             if closing is None or not _same(closing, exp):
                 errors.append(f"{t}.closing: {closing!r} diverso dal valore ricalcolato {exp!r} (saldo iniziale + incassi - pagamenti)")
             if psc is not None:
@@ -476,7 +498,7 @@ def validate(doc):
                 errors.append(f"{rid}.sources: CONFLITTO_FONTI richiede almeno due fonti documentali distinte, ciascuna con ref e date ISO")
             _source_amounts(srcs, rid, errors)
         else:
-            _source_ok(rc.get("source"), rc.get("status"), rid, errors)
+            _source_ok(rc.get("source"), rc.get("status"), rid, errors, as_of, rc)
 
     gaps = _list(doc, "gaps", errors)
     _ids(gaps, "gaps", "GAP", errors)
@@ -496,6 +518,8 @@ def validate(doc):
             errors.append("outcome: COMPLETO richiede almeno una posizione netta calcolata")
         for r in list(bal.values()) + list(flw.values()):
             i = r["id"]
+            if r["id"] in flw and r.get("status") == "NON_APPLICABILE":
+                continue  # categoria dichiarata assente, con riferimento
             if r.get("status") != "VERIFICATO":
                 errors.append(f"outcome: COMPLETO richiede dati VERIFICATI con fonte esaminata, {i} è {r.get('status')} (una previsione è IPOTESI)")
             if r.get("indicative"):
@@ -506,6 +530,8 @@ def validate(doc):
             if b.get("account") is None:
                 errors.append(f"outcome: COMPLETO incompatibile con conto non indicato ({b['id']})")
         for f in flw.values():
+            if f.get("status") == "NON_APPLICABILE":
+                continue
             if f.get("period") is None:
                 errors.append(f"outcome: COMPLETO incompatibile con periodo non indicato ({f['id']})")
             if f.get("due_date") is None:
@@ -526,14 +552,10 @@ def validate(doc):
         for rc in recon.values():
             if rc.get("status") in OPEN_GAP:
                 errors.append(f"outcome: COMPLETO incompatibile con riconciliazione non confermata ({rc['id']}: {rc.get('status')})")
-    if outcome == "BLOCCATO_DA_DATI":
-        for p in pos.values():
-            if p.get("closing") is not None:
-                errors.append(f"outcome: BLOCCATO_DA_DATI incompatibile con la posizione {p['id']} calcolata; con almeno una posizione calcolata l'esito è PARZIALE")
-    if outcome == "BLOCCATO_DA_FONTI":
-        for p in pos.values():
-            if p.get("closing") is not None:
-                errors.append(f"outcome: BLOCCATO_DA_FONTI incompatibile con la posizione {p['id']} calcolata; con almeno una posizione calcolata l'esito è PARZIALE (la fonte mancante resta tra le lacune)")
+    results = [p["id"] for p in pos.values() if _num(p.get("closing"))]
+    common.outcome_ok(doc, errors, results, common.conflict_ids(doc))
+    if outcome == "COMPLETO":
+        common.complete_sweep(doc, errors)
     if cur_ctx is None:
         for p in pos.values():
             if p.get("closing") is not None:

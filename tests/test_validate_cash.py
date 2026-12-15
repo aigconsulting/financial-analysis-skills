@@ -11,6 +11,8 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 EXAMPLE = ROOT / "financial-cash-management" / "references" / "example-cash.json"
 SRC = {"ref": "Estratto conto demo (dato sintetico)", "date": "2026-01-04", "examined": True}
 SRC2 = {"ref": "Contratto fornitura demo (dato sintetico)", "date": "2026-01-03", "examined": True}
+# estratto conto di gennaio che prova i movimenti (incasso e pagamento avvenuti)
+SRC3 = {"ref": "Estratto conto gennaio demo (dato sintetico)", "date": "2026-02-01", "examined": True}
 
 
 def sample():
@@ -26,17 +28,17 @@ def complete():
     return {
         "context": {"subject": "Azienda demo SRL", "currency": "EUR", "period": "gennaio 2026",
                     "perimeter": "individuale", "horizon": {"start": "2026-01-01", "end": "2026-01-31"},
-                    "as_of": "2026-01-05"},
+                    "as_of": "2026-02-02"},
         "outcome": "COMPLETO", "outcome_reason": None,
         "balances": [{"id": "CAS-01", "account": "Conto demo A", "currency": "EUR", "amount": 100000,
                       "balance_date": "2026-01-04", "status": "VERIFICATO", "reason": None, "source": dict(SRC)}],
         "flows": [
             {"id": "FLW-01", "direction": "incasso", "category": "CLIENTI", "description": "Fattura cliente",
              "period": "2026-01", "currency": "EUR", "amount": 30000, "due_date": "2026-01-20", "forecast": False,
-             "status": "VERIFICATO", "reason": None, "source": dict(SRC2)},
+             "settled": True, "status": "VERIFICATO", "reason": None, "source": dict(SRC3)},
             {"id": "FLW-02", "direction": "pagamento", "category": "FORNITORI", "description": "Fattura fornitore",
              "period": "2026-01", "currency": "EUR", "amount": 45000, "due_date": "2026-01-25", "forecast": False,
-             "status": "VERIFICATO", "reason": None, "source": dict(SRC2)}],
+             "settled": True, "status": "VERIFICATO", "reason": None, "source": dict(SRC3)}],
         "positions": [{"id": "POS-01", "period": "2026-01", "currency": "EUR", "opening_balance_id": "CAS-01",
                        "opening_position_id": None, "flow_ids": ["FLW-01", "FLW-02"], "opening": 100000,
                        "inflows": 30000, "outflows": 45000, "closing": 85000, "status": "VERIFICATO", "reason": None}],
@@ -163,7 +165,7 @@ class ValidateCash(unittest.TestCase):
 
     def test_indicative_flow_with_null_position_allowed(self):
         a = sample(); f = by(a, "flows", "FLW-02"); f["indicative"] = ["amount"]
-        p = by(a, "positions", "POS-01"); p["outflows"] = None; p["closing"] = None
+        p = by(a, "positions", "POS-01"); p.update(opening=None, inflows=None, outflows=None, closing=None)
         p["status"] = "MANCANTE"; p["reason"] = "Un pagamento è solo indicativo"
         p2 = by(a, "positions", "POS-02"); p2["opening"] = None
         self.assertEqual([e for e in validate(a) if "POS-01" in e], [])
@@ -188,7 +190,7 @@ class ValidateCash(unittest.TestCase):
     def test_no_zero_deduced_for_empty_group(self):
         a = complete(); p = a["positions"][0]; p["flow_ids"] = ["FLW-02"]; p["inflows"] = 0; p["closing"] = 55000
         self.bad(a, "nessuno zero dedotto")
-        p["inflows"] = None; p["closing"] = None; p["status"] = "MANCANTE"; p["reason"] = "incassi non indicati"
+        p.update(opening=None, inflows=None, outflows=None, closing=None); p["status"] = "MANCANTE"; p["reason"] = "incassi non indicati"
         self.assertEqual([e for e in validate(a) if "inflows" in e or "closing" in e], [])
 
     def test_different_currency_not_summed(self):
@@ -203,6 +205,10 @@ class ValidateCash(unittest.TestCase):
     def test_different_period_not_summed(self):
         a = complete(); a["flows"][1]["period"] = "2026-02"
         self.bad(a, "periodo diverso")
+
+    def test_partial_values_rejected_in_null_position(self):
+        a = sample(); p = by(a, "positions", "POS-02"); p["opening"] = 150000
+        self.bad(a, "nessun parziale in una posizione incompleta")
 
     def test_opening_must_match_balance(self):
         a = complete(); a["positions"][0]["opening"] = 99000
@@ -293,12 +299,31 @@ class ValidateCash(unittest.TestCase):
         a["positions"][0].update(opening=None, opening_position_id=None)
         self.assertEqual([e for e in validate(a) if "BLOCCATO_DA_DATI" in e], [])
 
-    def test_blocked_by_sources_with_reason(self):
-        a = sample(); a["outcome"] = "BLOCCATO_DA_FONTI"; a["outcome_reason"] = "estratto conto citato ma non fornito"
+    def test_blocked_by_sources_only_with_conflict(self):
+        a = sample(); a["outcome"] = "BLOCCATO_DA_FONTI"; a["outcome_reason"] = "saldi in conflitto"
         self.bad(a, "BLOCCATO_DA_FONTI incompatibile")  # una posizione è calcolata: PARZIALE
         a["positions"] = [by(a, "positions", "POS-02")]
-        a["positions"][0].update(opening=None, opening_position_id=None)
+        a["positions"][0].update(opening=None, inflows=None, opening_position_id=None)
+        # documento citato e non fornito: non è un conflitto fra fonti, l'esito è BLOCCATO_DA_DATI
+        self.bad(a, "BLOCCATO_DA_FONTI solo con un dato essenziale in CONFLITTO_FONTI")
+        c = by(a, "balances", "CAS-01")
+        c.update(amount=None, status="CONFLITTO_FONTI", reason="due fonti discordanti", source=None,
+                 sources=[{"ref": "Estratto conto demo", "date": "2025-12-31", "amount": 120000},
+                          {"ref": "File di tesoreria demo", "date": "2025-12-31", "amount": 118500}])
         self.assertEqual([e for e in validate(a) if "BLOCCATO_DA_FONTI" in e], [])
+        a["outcome"] = "BLOCCATO_DA_DATI"
+        self.assertEqual([e for e in validate(a) if "outcome" in e], [])
+        a["outcome"] = "PARZIALE"
+        self.bad(a, "PARZIALE richiede almeno un risultato")
+
+    def test_undated_balance_is_declared_but_not_used(self):
+        # documento citato ma non fornito («abbiamo 90.000 EUR»): DICHIARATO, examined false, data null con motivo
+        a = sample(); c = by(a, "balances", "CAS-01")
+        c.update(balance_date=None, reason="Data del saldo non indicata; estratto citato e non fornito",
+                 source={"ref": "Messaggio utente del 2026-01-04 (estratto citato, non fornito)", "date": None, "examined": False})
+        self.bad(a, "senza data (balance_date null): non apre una posizione")
+        c["reason"] = None
+        self.bad(a, "saldo senza data (balance_date null), motivo richiesto")
 
     # garanzie e giudizi
     def test_no_guarantee_rating_threshold_or_advice(self):
@@ -306,7 +331,7 @@ class ValidateCash(unittest.TestCase):
             a = sample(); a[key] = 1
             self.bad(a, "campo non ammesso")
         a = sample(); a["gaps"][0]["item"] = "La liquidità garantita non è dimostrata"
-        self.bad(a, "nessuna garanzia")
+        self.bad(a, "conclusione di merito, garanzia")
 
     def test_duplicate_and_bad_ids(self):
         a = sample(); a["flows"][1]["id"] = "FLW-01"
@@ -381,7 +406,6 @@ class ValidateCash(unittest.TestCase):
     def test_declared_zero_flow_allowed_and_computes(self):
         a = sample(); f = by(a, "flows", "FLW-03"); f["amount"] = 0
         p = by(a, "positions", "POS-01"); p["outflows"] = 60000; p["closing"] = 150000
-        by(a, "positions", "POS-02")["opening"] = 150000
         self.assertEqual(validate(a), [])
 
     def test_conflict_sources_report_amounts(self):
@@ -402,7 +426,7 @@ class ValidateCash(unittest.TestCase):
                            "reason": "Scenario con parametro dell'utente", "source": None})
         a["positions"].append({"id": "POS-03", "period": "2026-01", "scenario": "ritardo cliente 1 mese", "currency": "EUR",
                                "opening_balance_id": "CAS-01", "opening_position_id": None, "flow_ids": ["FLW-02", "FLW-03"],
-                               "opening": 120000, "inflows": None, "outflows": 75000, "closing": None,
+                               "opening": None, "inflows": None, "outflows": None, "closing": None,
                                "status": "MANCANTE", "reason": "Nessun incasso di gennaio nello scenario"})
         self.assertEqual(validate(a), [])
         # un flusso di scenario non entra in una posizione base

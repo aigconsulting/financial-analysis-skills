@@ -16,7 +16,12 @@
       "liabilities": 620000,
       "equity": 380000,
       "status": "VERIFICATO",
-      "note": null
+      "note": null,
+      "source": {
+        "ref": "Bilancio 2025 demo (dato sintetico)",
+        "date": "2026-02-20",
+        "examined": true
+      }
     },
     {
       "id": "REC-02",
@@ -25,7 +30,12 @@
       "liabilities": null,
       "equity": null,
       "status": "DICHIARATO",
-      "note": "Ammortamenti da nota integrativa dichiarata dall'utente; non esaminata"
+      "note": "Ammortamenti da nota integrativa dichiarata dall'utente; non esaminata",
+      "source": {
+        "ref": "Prospetto utente demo (dato sintetico)",
+        "date": "2026-02-20",
+        "examined": false
+      }
     }
   ],
   "indicators": [
@@ -44,12 +54,15 @@
         "numerator": "utile netto",
         "denominator": "patrimonio netto medio"
       },
+      "numerator_basis": "UTILE_NETTO",
+      "denominator_basis": "PATRIMONIO_NETTO",
       "value": 0.12,
       "status": "VERIFICATO",
       "reason": null,
       "source": {
         "ref": "Bilancio 2025 demo (dato sintetico)",
-        "date": "2026-02-20"
+        "date": "2026-02-20",
+        "examined": true
       }
     },
     {
@@ -67,12 +80,15 @@
         "numerator": "attivo corrente",
         "denominator": "passivo corrente"
       },
+      "numerator_basis": "ATTIVO_CORRENTE",
+      "denominator_basis": "PASSIVO_CORRENTE",
       "value": 1.8,
       "status": "VERIFICATO",
       "reason": null,
       "source": {
         "ref": "Bilancio 2025 demo (dato sintetico)",
-        "date": "2026-02-20"
+        "date": "2026-02-20",
+        "examined": true
       }
     },
     {
@@ -96,7 +112,8 @@
       "reason": null,
       "source": {
         "ref": "Bilancio 2025 demo (dato sintetico)",
-        "date": "2026-02-20"
+        "date": "2026-02-20",
+        "examined": true
       }
     },
     {
@@ -114,7 +131,8 @@
       "reconciliation_id": "REC-02",
       "source": {
         "ref": "Prospetto utente demo (dato sintetico)",
-        "date": "2026-02-20"
+        "date": "2026-02-20",
+        "examined": false
       }
     },
     {
@@ -132,10 +150,13 @@
         "numerator": "CFADS (non fornito)",
         "denominator": "servizio del debito"
       },
+      "numerator_basis": "CFADS",
+      "denominator_basis": "SERVIZIO_DEBITO",
       "value": null,
       "status": "MANCANTE",
       "reason": "CFADS e servizio del debito non forniti; il CFADS non si ricava dall'EBITDA",
       "source": null
     }
-  ]
+  ],
+  "adjustments": []
 }

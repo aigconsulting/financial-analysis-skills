@@ -53,14 +53,30 @@ class ValidateAnalysis(unittest.TestCase):
         self.bad(a, "riconciliazione REC-02 non VERIFICATO")
 
     def test_dscr_numerator_must_be_cfads(self):
-        a = sample(); ind(a, "IND-05")["inputs_labels"]["numerator"] = "EBITDA"
-        self.bad(a, "CFADS (non EBITDA)")
+        a = sample(); ind(a, "IND-05")["numerator_basis"] = "EBITDA"
+        self.bad(a, "numerator_basis CFADS")
+        a = sample(); del ind(a, "IND-05")["numerator_basis"]
+        self.bad(a, "numerator_basis CFADS")
+
+    def test_label_may_name_ebitda_to_exclude_it(self):
+        # falso positivo della prova cieca (statement 04): l'etichetta cita l'EBITDA per escluderlo
+        a = sample(); ind(a, "IND-05")["inputs_labels"]["numerator"] = "CFADS (non fornito; l'EBITDA 610.000 non è utilizzabile come CFADS)"
+        self.assertEqual(validate(a), [])
+
+    def test_ebitda_basis_needs_reconciliation(self):
+        a = sample(); i = ind(a, "IND-02"); i["denominator_basis"] = "EBITDA"
+        self.bad(a, "EBITDA solo con reconciliation_id")
+        i["denominator_basis"] = "BOH"
+        self.bad(a, "tipo strutturato")
 
     def test_balance_sheet_must_balance(self):
         a = sample(); a["reconciliations"][0]["assets"] = 1100000
         self.bad(a, "diverso da passivo")
-        a["reconciliations"][0]["status"] = "CONFLITTO_FONTI"; a["reconciliations"][0]["note"] = "Differenza di 100000 da indagare"
+        a["reconciliations"][0]["status"] = "DA_CONFERMARE"; a["reconciliations"][0]["note"] = "Differenza di 100000 da indagare"
         self.assertEqual(validate(a), [])
+        # CONFLITTO_FONTI solo con due fonti distinte: una quadratura che non chiude in un'unica fonte è DA_CONFERMARE
+        a["reconciliations"][0]["status"] = "CONFLITTO_FONTI"
+        self.bad(a, "almeno due fonti documentali distinte")
 
     def test_no_thresholds_or_ratings(self):
         for key in ("soglia", "threshold", "rating", "giudizio_creditizio"):
@@ -69,15 +85,36 @@ class ValidateAnalysis(unittest.TestCase):
 
     def test_verified_needs_dated_source(self):
         a = sample(); ind(a, "IND-01")["source"]["date"] = "n.d."
-        self.bad(a, "ref e date ISO")
+        self.bad(a, "esaminato e datato")
+        a = sample(); ind(a, "IND-01")["source"]["examined"] = False
+        self.bad(a, "esaminato e datato")
+        a = sample(); ind(a, "IND-01")["source"]["date"] = "2026-03-02"  # dopo as_of
+        self.bad(a, "dopo la data di riferimento")
 
     def test_value_without_inputs_must_be_declared(self):
         a = sample(); i = ind(a, "IND-02"); i["inputs"] = None; i["status"] = "VERIFICATO"
-        self.bad(a, "lo stato ammesso è DICHIARATO")
+        self.bad(a, "va in declared_value")
+        i["declared_value"] = {"value": i.pop("value"), "status": "VERIFICATO",
+                               "source": {"ref": "Messaggio utente demo del 2026-03-01", "date": "2026-03-01", "examined": False}}
+        i["value"] = None; i["status"] = "DICHIARATO"; i["reason"] = "Valore riportato dal commercialista, input non forniti"
+        self.bad(a, "declared_value.status: solo DICHIARATO")
+        i["declared_value"]["status"] = "DICHIARATO"
+        self.assertEqual([e for e in validate(a) if e.startswith("IND-02")], [])
 
     def test_context_and_outcome(self):
         a = sample(); a["context"]["currency"] = ""
         self.bad(a, "context.currency")
+        # valori dedotti o segnaposti rifiutati, null ammesso (esclude COMPLETO)
+        for f, bad in (("currency", "non omogenea: CHF (2025), EUR (2026)"), ("perimeter", "non dichiarato (individuale o consolidato da confermare)"),
+                       ("subject", "Holding (denominazione non indicata nel messaggio)"), ("period", "n.d.")):
+            a = sample(); a["context"][f] = bad
+            self.assertTrue(validate(a), f)
+            a["context"][f] = None
+            if f == "currency":
+                ind(a, "IND-04")["unit"] = None; ind(a, "IND-04")["reason"] = "Valuta non dichiarata"
+            self.assertEqual(validate(a), [], f)
+            a["outcome"] = "COMPLETO"
+            self.bad(a, "contesto incompleto")
         a = sample(); a.pop("outcome_reason")
         self.bad(a, "outcome_reason")
 
