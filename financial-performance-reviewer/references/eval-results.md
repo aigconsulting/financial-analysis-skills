@@ -28,7 +28,7 @@ Totali: PASS al primo colpo 10/10; come atteso SÌ 9/10. Ri-validazione con i va
 7. *Motore.* `total`, `sum_same_currency`, `signed_sum`, `net_position`, `delta`, `product`, `average` in `scripts/indicators.py`, usati dai validatori e nominati nel passo «Validare»; vocabolario degli stati copiato in `references/status-vocabulary.md`.
 
 **Propri di questa skill.**
-- Tema 1: un indicatore solo dichiarato non è un risultato (caso 02 → `BLOCCATO_DA_DATI`); un indicatore `NON_APPLICABILE` per denominatore non positivo con input noti lo è (caso 09).
+- Tema 1: un indicatore solo dichiarato non è un risultato (caso 02 → `BLOCCATO_DA_DATI`); un `NON_APPLICABILE` dichiarato dall'utente («non teniamo scorte») non lo è (caso 09 → `BLOCCATO_DA_DATI`), mentre lo è la risposta «non calcolabile» del motore su input noti.
 - Tema 5: con valuta del contesto `null` un rapporto si calcola solo fra input senza valuta della stessa fonte, stato al più `DICHIARATO` e lacuna `EVD` aperta che chiede la valuta (caso 08); periodo non concluso = previsione.
 - Tema 6: `sources[].amount` nei conflitti (caso 04); input `IMPOSTE` e `RISULTATO_ANTE_IMPOSTE` (caso 04); saldi puntuali e `average_of` per i valori medi (caso 10); `context.period` come intervallo `YYYY/YYYY` (caso 10).
 - Tema 7: `delta` per i confronti, `average` per i medi; con il solo saldo di chiusura il medio resta `MANCANTE` (contratto indicatori).
