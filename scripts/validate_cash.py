@@ -414,6 +414,10 @@ def validate(doc):
         if p.get("opening") is None or p.get("inflows") is None or p.get("outflows") is None:
             if closing is not None:
                 errors.append(f"{t}.closing: input mancanti, il saldo finale deve essere null (non 0)")
+            partial = [k for k in ("opening", "inflows", "outflows") if p.get(k) is not None]
+            if partial:
+                errors.append(f"{t}: posizione non calcolata (closing null): anche {', '.join(partial)} devono essere null "
+                              "(nessun parziale in una posizione incompleta; i dati restano nei saldi e nei flussi)")
             if status not in NO_DATA or not _text(p.get("reason")):
                 errors.append(f"{t}: input mancanti, richiesti uno stato tra {NO_DATA_LIST} e reason")
         elif not inputs_ok:

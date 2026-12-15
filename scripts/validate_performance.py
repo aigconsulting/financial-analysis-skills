@@ -192,7 +192,6 @@ def validate(doc):
     ctx_unknown = [f for f in ("subject", "currency", "period") if ctx.get(f) is None]
     perimeter_unknown = per is None or (isinstance(per, str) and per.strip().lower() in UNKNOWN_PERIMETER)
     cur_ctx = cur_raw.strip().upper() if _text(cur_raw) else None
-    as_of_m = ctx["as_of"][:7] if _iso(ctx.get("as_of")) else None
 
     outcome = doc.get("outcome")
     results = []
@@ -255,8 +254,8 @@ def validate(doc):
                 errors.append(f"{t}: un dato previsto (forecast true) ha stato IPOTESI, non {status} (salvo valore null con stato {NO_DATA_LIST})")
             if not fc and status == "IPOTESI":
                 errors.append(f"{t}: stato IPOTESI richiede forecast true")
-            if not fc and _period(i.get("period")) and as_of_m and i["period"][:7] > as_of_m:
-                errors.append(f"{t}.forecast: il periodo {i['period']} è successivo alla data di riferimento {ctx['as_of']}; è una previsione (forecast true, IPOTESI)")
+            if not fc and _period(i.get("period")) and as_of and common.period_end(i["period"]) > as_of:
+                errors.append(f"{t}.forecast: il periodo {i['period']} non è concluso alla data di riferimento {ctx['as_of']} (termina il {common.period_end(i['period'])}): è una previsione (forecast true, IPOTESI)")
         if sc is not None:
             if not _text(sc):
                 errors.append(f"{t}.scenario: etichetta di testo oppure assente/null (base)")
@@ -338,12 +337,23 @@ def validate(doc):
                     bad.append(role)
             if bad or len(ins) < 2:
                 continue
-            reasons = []
+            reasons, null_currency = [], False
+            if cur_ctx is None:
+                # valuta mai dedotta: due input senza valuta valgono solo se dalla stessa fonte (rapporto adimensionale),
+                # con stato al più DICHIARATO e una lacuna EVD sulla valuta
+                refs = {((src.get("source") or {}).get("ref") or "").strip().lower() for src in ins}
+                if any(src.get("currency") is not None for src in ins) or len(refs) != 1 or "" in refs:
+                    reasons.append("valuta del contesto null: input non omogenei (valute dichiarate o fonti diverse)")
+                else:
+                    null_currency = True
+            else:
+                for src in ins:
+                    if (src.get("currency") or "").strip().upper() != cur_ctx:
+                        reasons.append(f"{src['id']} in valuta non omogenea o ignota")
             for src in ins:
-                if (src.get("currency") or "").strip().upper() != (cur_ctx or ""):
-                    reasons.append(f"{src['id']} in valuta non omogenea o ignota")
                 if not _usable(src):
                     reasons.append(f"{src['id']} con valore null, indicativo o stato non ammesso")
+            engine_na = False
             if mode == "days" and pd is None:
                 reasons.append("period_days non indicato")
             expected = None
@@ -355,13 +365,17 @@ def validate(doc):
                     expected = None
                 if expected is None:
                     reasons.append("denominatore non positivo o saldo negativo")
-                if expected is not None or status == "NON_APPLICABILE":
-                    results.append(t)
+                    engine_na = True
+                results.append(t)
             if expected is None:
                 if ind.get("value") is not None:
                     errors.append(f"{t}.value: indicatore non calcolabile ({'; '.join(reasons)}); il valore deve essere null (non 0)")
-                if status not in ("MANCANTE", "NON_APPLICABILE") or not _text(ind.get("reason")):
-                    errors.append(f"{t}: non calcolabile, richiesti stato MANCANTE o NON_APPLICABILE e reason")
+                input_na = any(src.get("status") == "NON_APPLICABILE" for src in ins)
+                allowed = ("NON_APPLICABILE",) if engine_na else (("MANCANTE", "NON_APPLICABILE") if input_na else ("MANCANTE",))
+                if status not in allowed or not _text(ind.get("reason")):
+                    errors.append(f"{t}: non calcolabile ({'; '.join(reasons)}), richiesti stato {' o '.join(allowed)} e reason "
+                                  "(NON_APPLICABILE con input noti e denominatore non positivo o input non applicabile; "
+                                  "MANCANTE se manca un input)")
             else:
                 if not _num(ind.get("value")) or not _same(ind["value"], expected):
                     errors.append(f"{t}.value: {ind.get('value')!r} diverso dal valore ricalcolato {expected!r}")
@@ -370,9 +384,15 @@ def validate(doc):
                     weakest = 0
                     if not fc:
                         errors.append(f"{t}.forecast: true richiesto quando un input è previsto o di scenario")
+                if null_currency:
+                    weakest = min(weakest, RANK["DICHIARATO"])
+                    if not any(isinstance(g, dict) and t in (g.get("refs") or []) and g.get("status") in OPEN_GAP
+                               for g in (doc.get("evidence_gaps") or [])):
+                        errors.append(f"{t}: calcolato con valuta ignota (contesto e input null): serve una lacuna EVD aperta "
+                                      "che lo richiami e chieda la valuta")
                 want = RANK_NAME[weakest]
                 if status != want:
-                    errors.append(f"{t}.status: {status!r}, atteso {want} (lo stato è quello dell'input più debole; una previsione o uno scenario lo rende IPOTESI)")
+                    errors.append(f"{t}.status: {status!r}, atteso {want} (lo stato è quello dell'input più debole; una previsione o uno scenario lo rende IPOTESI; con valuta ignota al più DICHIARATO)")
         else:
             errors.append(f"{t}.origin: CALCOLATO oppure DICHIARATO")
 

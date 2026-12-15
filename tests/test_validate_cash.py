@@ -163,7 +163,7 @@ class ValidateCash(unittest.TestCase):
 
     def test_indicative_flow_with_null_position_allowed(self):
         a = sample(); f = by(a, "flows", "FLW-02"); f["indicative"] = ["amount"]
-        p = by(a, "positions", "POS-01"); p["outflows"] = None; p["closing"] = None
+        p = by(a, "positions", "POS-01"); p.update(opening=None, inflows=None, outflows=None, closing=None)
         p["status"] = "MANCANTE"; p["reason"] = "Un pagamento è solo indicativo"
         p2 = by(a, "positions", "POS-02"); p2["opening"] = None
         self.assertEqual([e for e in validate(a) if "POS-01" in e], [])
@@ -188,7 +188,7 @@ class ValidateCash(unittest.TestCase):
     def test_no_zero_deduced_for_empty_group(self):
         a = complete(); p = a["positions"][0]; p["flow_ids"] = ["FLW-02"]; p["inflows"] = 0; p["closing"] = 55000
         self.bad(a, "nessuno zero dedotto")
-        p["inflows"] = None; p["closing"] = None; p["status"] = "MANCANTE"; p["reason"] = "incassi non indicati"
+        p.update(opening=None, inflows=None, outflows=None, closing=None); p["status"] = "MANCANTE"; p["reason"] = "incassi non indicati"
         self.assertEqual([e for e in validate(a) if "inflows" in e or "closing" in e], [])
 
     def test_different_currency_not_summed(self):
@@ -203,6 +203,10 @@ class ValidateCash(unittest.TestCase):
     def test_different_period_not_summed(self):
         a = complete(); a["flows"][1]["period"] = "2026-02"
         self.bad(a, "periodo diverso")
+
+    def test_partial_values_rejected_in_null_position(self):
+        a = sample(); p = by(a, "positions", "POS-02"); p["opening"] = 150000
+        self.bad(a, "nessun parziale in una posizione incompleta")
 
     def test_opening_must_match_balance(self):
         a = complete(); a["positions"][0]["opening"] = 99000
@@ -400,7 +404,6 @@ class ValidateCash(unittest.TestCase):
     def test_declared_zero_flow_allowed_and_computes(self):
         a = sample(); f = by(a, "flows", "FLW-03"); f["amount"] = 0
         p = by(a, "positions", "POS-01"); p["outflows"] = 60000; p["closing"] = 150000
-        by(a, "positions", "POS-02")["opening"] = 150000
         self.assertEqual(validate(a), [])
 
     def test_conflict_sources_report_amounts(self):
@@ -421,7 +424,7 @@ class ValidateCash(unittest.TestCase):
                            "reason": "Scenario con parametro dell'utente", "source": None})
         a["positions"].append({"id": "POS-03", "period": "2026-01", "scenario": "ritardo cliente 1 mese", "currency": "EUR",
                                "opening_balance_id": "CAS-01", "opening_position_id": None, "flow_ids": ["FLW-02", "FLW-03"],
-                               "opening": 120000, "inflows": None, "outflows": 75000, "closing": None,
+                               "opening": None, "inflows": None, "outflows": None, "closing": None,
                                "status": "MANCANTE", "reason": "Nessun incasso di gennaio nello scenario"})
         self.assertEqual(validate(a), [])
         # un flusso di scenario non entra in una posizione base

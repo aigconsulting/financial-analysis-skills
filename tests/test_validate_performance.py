@@ -207,9 +207,9 @@ class ValidatePerformance(unittest.TestCase):
         a = sample(); by(a, "indicators", "IND-04")["value"] = 0
         self.bad(a, "il valore deve essere null")
         a = sample(); by(a, "indicators", "IND-04")["status"] = "DICHIARATO"
-        self.bad(a, "richiesti stato MANCANTE o NON_APPLICABILE")
+        self.bad(a, "richiesti stato MANCANTE")
         a = sample(); by(a, "indicators", "IND-04")["reason"] = None
-        self.bad(a, "richiesti stato MANCANTE o NON_APPLICABILE")
+        self.bad(a, "richiesti stato MANCANTE")
 
     def test_status_is_weakest_input(self):
         a = complete(); by(a, "inputs", "INP-01").update({"status": "DICHIARATO", "source": dict(MSG)})

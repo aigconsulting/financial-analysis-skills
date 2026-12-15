@@ -184,8 +184,9 @@ def validate(doc):
             if expected is None:
                 if value is not None:
                     errors.append(f"{tag}.value: denominatore non positivo, il valore deve essere null")
-                if status not in ("MANCANTE", "NON_APPLICABILE") or not _text(ind.get("reason")):
-                    errors.append(f"{tag}: non calcolabile, richiesti status MANCANTE o NON_APPLICABILE e reason")
+                if status != "NON_APPLICABILE" or not _text(ind.get("reason")):
+                    errors.append(f"{tag}: denominatore non positivo con input noti: non calcolabile, richiesti stato "
+                                  "NON_APPLICABILE e reason (MANCANTE solo se manca un input)")
             elif value is None or abs(value - expected) > max(TOL, 1e-9 * abs(expected)):
                 errors.append(f"{tag}.value: {value!r} diverso dal valore ricalcolato {expected!r}")
         else:
@@ -198,6 +199,11 @@ def validate(doc):
                     errors.append(f"{tag}: input mancanti, richiesti status MANCANTE e reason")
             elif ind.get("kind") != "amount" and value is not None and status != "DICHIARATO":
                 errors.append(f"{tag}: valore senza input ricalcolabili, lo stato ammesso è DICHIARATO")
+            if ind.get("kind") == "amount":
+                if value is None and (status not in common.NO_DATA + ("CONFLITTO_FONTI",) or not _text(ind.get("reason"))):
+                    errors.append(f"{tag}: importo null, richiesti uno stato tra {common.NO_DATA_LIST} e reason")
+                elif value is not None and status in ("MANCANTE", "NON_APPLICABILE", "CONFLITTO_FONTI"):
+                    errors.append(f"{tag}: importo presente ma stato {status}")
 
         name = str(ind.get("name", "")).strip().upper()
         nb, db = ind.get("numerator_basis"), ind.get("denominator_basis")

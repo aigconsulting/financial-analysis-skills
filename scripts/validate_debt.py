@@ -296,8 +296,9 @@ def validate(doc):
                 if exp is None:
                     if value is not None:
                         errors.append(f"{tag}.value: denominatore non positivo, il valore deve essere null")
-                    if status not in ("MANCANTE", "NON_APPLICABILE") or not reason_ok:
-                        errors.append(f"{tag}: non calcolabile, richiesti status MANCANTE o NON_APPLICABILE e reason")
+                    if status != "NON_APPLICABILE" or not reason_ok:
+                        errors.append(f"{tag}: denominatore non positivo con input noti: non calcolabile, richiesti stato "
+                                      "NON_APPLICABILE e reason (MANCANTE solo se manca un input)")
                 elif value is None or abs(value - exp) > max(TOL, 1e-9 * abs(exp)):
                     errors.append(f"{tag}.value: {value!r} diverso dal valore ricalcolato {exp!r}")
             labels = ind.get("inputs_labels")

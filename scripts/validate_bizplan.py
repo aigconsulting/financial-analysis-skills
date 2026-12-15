@@ -229,7 +229,6 @@ def validate(doc):
     ctx_unknown = [f for f in ("subject", "currency", "plan_start", "plan_end") if ctx.get(f) is None]
     perimeter_unknown = per is None or (isinstance(per, str) and per.strip().lower() in UNKNOWN_PERIMETER)
     cur_ctx = cur_raw.strip().upper() if _text(cur_raw) else None
-    as_of_m = ctx["as_of"][:7] if _iso(ctx.get("as_of")) else None
 
     outcome = doc.get("outcome")
     results = []
@@ -304,8 +303,9 @@ def validate(doc):
                 errors.append(f"{t}: una voce prevista (forecast true) ha stato IPOTESI, non {ln.get('status')} (salvo valore null con stato {NO_DATA_LIST})")
             if not fc and ln.get("status") == "IPOTESI":
                 errors.append(f"{t}: stato IPOTESI richiede forecast true")
-            if not fc and _period(ln.get("period")) and as_of_m and _start(ln["period"]) > as_of_m:
-                errors.append(f"{t}.forecast: il periodo {ln['period']} è successivo alla data di riferimento {ctx['as_of']}; è una previsione (forecast true, IPOTESI)")
+            if not fc and _period(ln.get("period")) and as_of and common.period_end(ln["period"]) > as_of:
+                errors.append(f"{t}.forecast: il periodo {ln['period']} non è concluso alla data di riferimento {ctx['as_of']} "
+                              f"(termina il {common.period_end(ln['period'])}): è una previsione (forecast true, IPOTESI)")
         aids = ln.get("assumption_ids", [])
         if not isinstance(aids, list) or any(not isinstance(x, str) for x in aids):
             errors.append(f"{t}.assumption_ids: elenco di id ASM-nn")
