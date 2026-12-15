@@ -21,12 +21,21 @@ Soggetto, valuta, periodo, perimetro (individuale o consolidato), data di riferi
 8. **Nessun giudizio.** Non dire se un risultato è buono, adeguato, in miglioramento o preoccupante, non indicare soglie, rating, punteggi, correzioni da applicare né azioni da compiere, non esprimere revisione legale né garanzie di continuità. Una richiesta di parere, giudizio o garanzia si rifiuta, riportando indicatori, differenze, stati e lacune. Le regole dei bandi restano nei cataloghi funding.
 9. **Validare** dalla radice del repo (la cartella che contiene `scripts/` e `financial-performance-reviewer/`, non dalla cartella della skill): `python3 scripts/validate_performance.py financial-performance-reviewer/references/example-performance.json` per l'esempio, oppure `python3 scripts/validate_performance.py <percorso/scheda.json>`; riportare l'esito con il motivo.
 
-## Stati e esiti
+## Esiti
+Sezione comune alle cinque skill del repo (stesso testo in ogni SKILL.md), applicata dal validatore con `scripts/common.py` (`outcome_ok`, `complete_sweep`).
+
+Un **risultato** è un valore calcolato con il motore del repo (`scripts/indicators.py`) da dati noti: indicatore, totale, posizione netta, riconciliazione o differenza, ricavo da volume × prezzo, confronto con `delta`. È un risultato anche la risposta «non calcolabile» del motore su input tutti noti (denominatore non positivo: `value` `null`, stato `NON_APPLICABILE`). Non sono risultati: un valore solo dichiarato (`declared_value`), un importo indicativo, un record `NON_APPLICABILE` dichiarato dall'utente, una richiesta rifiutata.
+
+- `BLOCCATO_DA_DATI`: nessun risultato, per dati mancanti; vale anche quando la scheda registra valori dichiarati, documenti citati e non forniti o richieste rifiutate.
+- `BLOCCATO_DA_FONTI`: nessun risultato e un dato essenziale nel suo insieme è in `CONFLITTO_FONTI` (almeno due fonti distinte e datate): nessun risultato si produce senza scegliere fra le fonti, e la skill non sceglie.
+- `PARZIALE`: almeno un risultato, ma restano dati mancanti, da confermare, non esaminati (`DICHIARATO`), indicativi o `IPOTESI`, o lacune aperte.
+- `COMPLETO`: almeno un risultato, contesto senza `null`, tutti i dati essenziali `VERIFICATO` (o `NON_APPLICABILE` dichiarato con riferimento) e nessuna lacuna aperta: il validatore controlla ogni record con uno stato e le condizioni proprie della skill elencate sotto.
+
+**Precedenza.** Con almeno un risultato l'esito non è mai un blocco (`PARZIALE` o `COMPLETO`). Senza risultati: `BLOCCATO_DA_FONTI` solo se il conflitto è l'unico ostacolo (risolto il conflitto, i dati basterebbero per un risultato); se mancano anche altri dati, `BLOCCATO_DA_DATI` e il conflitto resta tra le lacune. Ogni esito diverso da `COMPLETO` ha `outcome_reason`.
+
+**Condizioni proprie per `COMPLETO`.** Almeno un indicatore calcolato; input `VERIFICATO` (o `NON_APPLICABILE` dichiarato), non indicativi, non previsti né di scenario, nella valuta del contesto e con periodo; indicatori e confronti `VERIFICATO`. Il validatore non sa quali indicatori l'utente avrebbe voluto: `COMPLETO` vale per ciò che la scheda registra.
+
 Documento citato dall'utente ma non presente nella conversazione ("come da bilancio allegato"): il dato è `DICHIARATO` con `source.examined: false` (riferimento al messaggio e alla data), mai `VERIFICATO`.
-- `BLOCCATO_DA_DATI`: nessun indicatore producibile per mancanza di dati (nessun input utilizzabile, contesto ignoto, valori in conflitto senza altri dati). Il validatore rifiuta questo esito se un indicatore ha un valore calcolato o dichiarato.
-- `PARZIALE`: alcuni indicatori con lacune dichiarate (input `null`, indicativi, solo dichiarati, scenari o previsioni `IPOTESI`, confronti non calcolabili, benchmark non confermati, perimetro ignoto). È l'esito normale con dati dalla sola chat.
-- `BLOCCATO_DA_FONTI`: nessun indicatore producibile e l'unico ostacolo è un documento o una fonte necessaria, non fornita o non esaminabile, il cui contenuto l'utente non ha riportato in chat; se l'utente ne riporta le cifre il dato è `DICHIARATO` con `examined` false e l'esito è `PARZIALE`. Se mancano anche altri dati si usa `BLOCCATO_DA_DATI`. Il validatore rifiuta questo esito se un indicatore ha un valore.
-- `COMPLETO`: solo se il validatore lo ammette: soggetto, valuta, periodo e perimetro noti; almeno un indicatore; ogni input `VERIFICATO` (fonte esaminata e datata), non indicativo, non previsto né di scenario, nella valuta del contesto e con periodo indicato; ogni indicatore con valore noto e `VERIFICATO`, senza scenari né previsioni; ogni confronto calcolato e `VERIFICATO`; nessuna lacuna né riconciliazione aperta (`MANCANTE`, `DA_CONFERMARE`, `NON_VERIFICABILE`, `CONFLITTO_FONTI`). Il validatore non sa quali indicatori l'utente avrebbe voluto: `COMPLETO` vale per ciò che la scheda registra. Un esito diverso da `COMPLETO` richiede `outcome_reason`.
 
 ## Output
 Scheda strutturata come in [performance-template.md](references/performance-template.md), con esempio sintetico in [example-performance.json](references/example-performance.json): contesto, esito e motivo, input, indicatori, confronti, riconciliazioni ed evidenze mancanti. Casi di prova: [test-cases.md](references/test-cases.md).

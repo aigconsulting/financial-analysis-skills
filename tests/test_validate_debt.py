@@ -153,6 +153,8 @@ class ValidateDebt(unittest.TestCase):
         a["gaps"] = []
         a["reconciliations"][0]["status"] = "VERIFICATO"; a["reconciliations"][0]["source"]["examined"] = True
         a["indicators"] = [i for i in a["indicators"] if i["id"] != "IND-04"]
+        for i in a["indicators"]:
+            i["status"] = "VERIFICATO"; i["source"]["examined"] = True
         return a
 
     def test_complete_base_is_valid(self):
@@ -263,6 +265,8 @@ class ValidateDebt(unittest.TestCase):
         c = a["covenants"][0]; c["status"] = "DICHIARATO"; c["source"] = {"ref": "Contratto riferito dall'utente"}
         self.bad(a, "limite contrattuale richiesto")
         c["contract_limit"] = 1.1; c["reason"] = None
+        self.bad(a, "COV-01 in stato DICHIARATO")  # covenant solo riferito: non esaminato
+        c["status"] = "VERIFICATO"; c["source"] = {"ref": "Contratto demo, art. 9", "date": "2026-02-20", "examined": True}
         self.assertEqual(validate(a), [])
 
     def test_complete_rejected_with_unexamined_or_missing_schedule(self):
@@ -364,7 +368,7 @@ class ValidateDebt(unittest.TestCase):
 
     def test_blocked_by_data_rejected_when_a_ratio_is_computed(self):
         a = sample(); a["outcome"] = "BLOCCATO_DA_DATI"; a["outcome_reason"] = "x"
-        self.bad(a, "BLOCCATO_DA_DATI incompatibile con l'indicatore")
+        self.bad(a, "BLOCCATO_DA_DATI incompatibile con risultati calcolati")
         for i in a["indicators"]:
             if i["kind"] == "ratio":
                 i["inputs"]["numerator"] = None; i["value"] = None; i["status"] = "MANCANTE"; i["reason"] = "dato mancante"; i["source"] = None

@@ -3,7 +3,7 @@
 Documento JSON validabile dalla radice del repo con `python3 scripts/validate_debt.py <file>` (vedi `example-debt.json`). Da affiancare in prosa:
 
 1. **Contesto**: soggetto, valuta, periodo, perimetro (ciascuno testo o `null` se l'utente non lo indica: mai segnaposti né valori dedotti; un `null` esclude `COMPLETO`), data di riferimento.
-2. **Esito**: `COMPLETO`, `PARZIALE`, `BLOCCATO_DA_DATI` o `BLOCCATO_DA_FONTI`, con `outcome_reason` se non `COMPLETO`; `COMPLETO` non è ammesso con perimetro ignoto.
+2. **Esito** (`outcome`, `outcome_reason` se non `COMPLETO`): secondo la sezione Esiti di SKILL.md, uguale in tutte le skill del repo. `BLOCCATO_DA_DATI` senza alcun risultato calcolato; `BLOCCATO_DA_FONTI` senza risultati e con un dato essenziale in `CONFLITTO_FONTI`; `PARZIALE` con almeno un risultato e lacune aperte; `COMPLETO` con almeno un risultato e tutti i dati essenziali `VERIFICATO` (o `NON_APPLICABILE` dichiarato). Un valore solo dichiarato non è un risultato.
 3. **Scadenziario** (`debts`): ID `DEB-nn`, `creditor` (nome o `null` con motivo), `currency` (valuta dello strumento o `null`), capitale residuo, tasso, scadenza `maturity` (data ISO o `null`), `term_years` (durata in anni, numero positivo o `null`; non va in `maturity`) (ciascuno numero/data o `null`), `indicative` (opzionale: campi dati a voce, stato `DICHIARATO`/`IPOTESI`/`DA_CONFERMARE`), stato, fonte, motivo se ci sono `null` o valuta diversa dal contesto.
 4. **Covenant** (`covenants`): ID `COV-nn`, testo, `contract_limit` (limite contrattuale o `null`), stato, fonte.
 5. **Riconciliazioni** (`reconciliations`): ad es. EBITDA; ID `REC-nn`, controllo, stato, nota.

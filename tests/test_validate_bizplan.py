@@ -11,6 +11,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 EXAMPLE = ROOT / "financial-business-plan-designer" / "references" / "example-bizplan.json"
 DOC = {"ref": "Bilancio 2025 demo (dato sintetico)", "date": "2026-01-03", "examined": True}
 MSG = {"ref": "Messaggio utente demo del 2026-01-04 (dato sintetico)", "date": "2026-01-04", "examined": False}
+BUDGET = {"ref": "Budget 2026 demo approvato (dato sintetico)", "date": "2026-01-03", "examined": True}
 
 
 def sample():
@@ -40,7 +41,7 @@ def complete():
     cats = [("RICAVI_VOLUMI", 1000, "unità"), ("RICAVI_PREZZI", 150, "EUR per unità"), ("COSTI_VARIABILI", 60000, "EUR"),
             ("COSTI_FISSI", 40000, "EUR"), ("CAPEX", 20000, "EUR"), ("AMMORTAMENTI", 10000, "EUR"),
             ("CAPITALE_CIRCOLANTE", 60, "giorni"), ("IMPOSTE", 11000, "EUR")]
-    assumptions = [asm(i + 1, c, v, u) for i, (c, v, u) in enumerate(cats)]
+    assumptions = [asm(i + 1, c, v, u, src=BUDGET) for i, (c, v, u) in enumerate(cats)]
     assumptions.append(asm(9, "FINANZIAMENTI", None, None, kind="dato", status="NON_APPLICABILE", period=None))
     ce = [("RICAVI", 150000, ["ASM-01", "ASM-02"]), ("COSTI_VARIABILI", 60000, ["ASM-03"]), ("COSTI_FISSI", 40000, ["ASM-04"]),
           ("AMMORTAMENTI", 10000, ["ASM-06"]), ("ONERI_FINANZIARI", 3000, ["ASM-09"]), ("IMPOSTE", 11000, ["ASM-08"]),
@@ -400,9 +401,11 @@ class ValidateBizplan(unittest.TestCase):
         a = complete(); x = by(a, "assumptions", "ASM-05"); x.update({"value": None, "unit": None, "status": "MANCANTE", "reason": "Non fornito", "source": None})
         self.bad(a, "ipotesi non confermata")
 
-    def test_complete_requires_reference_on_hypotheses(self):
+    def test_complete_requires_documented_hypotheses(self):
         a = complete(); by(a, "assumptions", "ASM-01")["source"] = None
-        self.bad(a, "riferimento (messaggio) di ogni ipotesi")
+        self.bad(a, "ipotesi documentate in una fonte esaminata e datata (ASM-01)")
+        a = complete(); by(a, "assumptions", "ASM-02")["source"] = dict(MSG)  # ipotesi solo dichiarata in chat
+        self.bad(a, "ipotesi documentate in una fonte esaminata e datata (ASM-02)")
 
     def test_complete_requires_squared_reconciliations_for_each_period(self):
         a = complete(); a["reconciliations"] = [r for r in a["reconciliations"] if r["id"] != "REC-05"]

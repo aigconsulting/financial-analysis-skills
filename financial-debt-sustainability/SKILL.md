@@ -23,11 +23,20 @@ Soggetto, valuta, periodo, perimetro (individuale o consolidato), data di riferi
 10. **Validare** dalla radice del repo (la cartella che contiene `scripts/` e `financial-debt-sustainability/`, non dalla cartella della skill): `python3 scripts/validate_debt.py <percorso/analisi.json>`; riportare l'esito con il motivo (sezione Esiti).
 
 ## Esiti
+Sezione comune alle cinque skill del repo (stesso testo in ogni SKILL.md), applicata dal validatore con `scripts/common.py` (`outcome_ok`, `complete_sweep`).
+
+Un **risultato** è un valore calcolato con il motore del repo (`scripts/indicators.py`) da dati noti: indicatore, totale, posizione netta, riconciliazione o differenza, ricavo da volume × prezzo, confronto con `delta`. È un risultato anche la risposta «non calcolabile» del motore su input tutti noti (denominatore non positivo: `value` `null`, stato `NON_APPLICABILE`). Non sono risultati: un valore solo dichiarato (`declared_value`), un importo indicativo, un record `NON_APPLICABILE` dichiarato dall'utente, una richiesta rifiutata.
+
+- `BLOCCATO_DA_DATI`: nessun risultato, per dati mancanti; vale anche quando la scheda registra valori dichiarati, documenti citati e non forniti o richieste rifiutate.
+- `BLOCCATO_DA_FONTI`: nessun risultato e un dato essenziale nel suo insieme è in `CONFLITTO_FONTI` (almeno due fonti distinte e datate): nessun risultato si produce senza scegliere fra le fonti, e la skill non sceglie.
+- `PARZIALE`: almeno un risultato, ma restano dati mancanti, da confermare, non esaminati (`DICHIARATO`), indicativi o `IPOTESI`, o lacune aperte.
+- `COMPLETO`: almeno un risultato, contesto senza `null`, tutti i dati essenziali `VERIFICATO` (o `NON_APPLICABILE` dichiarato con riferimento) e nessuna lacuna aperta: il validatore controlla ogni record con uno stato e le condizioni proprie della skill elencate sotto.
+
+**Precedenza.** Con almeno un risultato l'esito non è mai un blocco (`PARZIALE` o `COMPLETO`). Senza risultati: `BLOCCATO_DA_FONTI` solo se il conflitto è l'unico ostacolo (risolto il conflitto, i dati basterebbero per un risultato); se mancano anche altri dati, `BLOCCATO_DA_DATI` e il conflitto resta tra le lacune. Ogni esito diverso da `COMPLETO` ha `outcome_reason`.
+
+**Condizioni proprie per `COMPLETO`.** Scadenziario presente con ogni debito `VERIFICATO` e senza `null` (creditore compreso); nessun importo indicativo; ogni debito nella valuta del contesto; covenant `VERIFICATO` con limite contrattuale oppure `NON_APPLICABILE`; indicatori e riconciliazioni `VERIFICATO`. Con dati solo dichiarati in chat l'esito non è `COMPLETO`.
+
 Documento citato dall'utente come "allegato e letto" ma non presente nella conversazione: il dato è `DICHIARATO` con `source.examined: false` (riferimento al messaggio e alla data del documento), l'esito è `PARZIALE` e mai `VERIFICATO`; `VERIFICATO` solo se il documento è davvero esaminato in questa sessione.
-- `BLOCCATO_DA_DATI`: nessun risultato producibile per mancanza di dati (es. né CFADS né servizio del debito). Se manca solo il CFADS ma c'è il servizio del debito: `PARZIALE` se almeno un indicatore (rapporto) è calcolabile, altrimenti `BLOCCATO_DA_DATI`; il validatore rifiuta `BLOCCATO_DA_DATI` con un rapporto calcolato.
-- `PARZIALE`: alcuni risultati prodotti con lacune dichiarate (dato `null`, covenant da confermare, importi indicativi, valute diverse, perimetro ignoto, EBITDA non riconciliato...). È l'esito normale quando i dati arrivano solo dalla chat.
-- `BLOCCATO_DA_FONTI`: manca un documento o una fonte necessaria, non fornita o non esaminabile.
-- `COMPLETO`: solo se il validatore lo ammette, cioè tutte queste condizioni: perimetro, soggetto, valuta e periodo noti (non `null`); scadenziario presente con ogni debito `VERIFICATO` (fonte esaminata e datata) e senza `null` (creditore compreso); nessun importo indicativo; ogni debito nella valuta del contesto; nessun covenant `DA_CONFERMARE` (o senza limite contrattuale); nessuna lacuna né riconciliazione aperta (`MANCANTE`, `DA_CONFERMARE`, `NON_VERIFICABILE`, `CONFLITTO_FONTI`). Con dati solo dichiarati in chat l'esito non è `COMPLETO`. Un esito diverso da `COMPLETO` richiede `outcome_reason`.
 
 ## Output
 Analisi strutturata come in [debt-template.md](references/debt-template.md), con esempio sintetico in [example-debt.json](references/example-debt.json): contesto, esito e motivo, scadenziario, covenant, riconciliazioni, indicatori, lacune e verifiche pendenti. Casi di prova: [test-cases.md](references/test-cases.md), esiti della prova con agente: [eval-results.md](references/eval-results.md).

@@ -18,10 +18,12 @@ from datetime import date
 
 try:
     from scripts.indicators import ratio
+    from scripts import common
 except ImportError:  # esecuzione diretta
     import os
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     from indicators import ratio
+    import common
 
 STATUSES = (
     "VERIFICATO", "DICHIARATO", "DA_CONFERMARE", "NON_VERIFICABILE", "CONFLITTO_FONTI",
@@ -49,7 +51,7 @@ BASES = ("CFADS", "EBITDA", "EBIT", "ONERI_FINANZIARI", "SERVIZIO_DEBITO", "DEBI
 BASES_LIST = ", ".join(BASES)
 CURRENCY_CODE_RE = re.compile(r"^[A-Z]{3}$")
 INDICATIVE_STATUSES = ("DICHIARATO", "IPOTESI", "DA_CONFERMARE")
-COVENANT_OK = ("VERIFICATO", "DICHIARATO", "NON_APPLICABILE")
+COVENANT_OK = ("VERIFICATO", "NON_APPLICABILE")
 OPEN_GAP = ("MANCANTE", "DA_CONFERMARE", "NON_VERIFICABILE", "CONFLITTO_FONTI")
 ID_RE = re.compile(r"^[A-Z]{2,5}-\d{2,}$")
 UNKNOWN_PERIMETER = {"ignoto", "non noto", "non indicato", "sconosciuto", "unknown", "da confermare"}
@@ -183,11 +185,7 @@ def validate(doc):
     perimeter_unknown = per is None or (isinstance(per, str) and per.strip().lower() in UNKNOWN_PERIMETER)
 
     outcome = doc.get("outcome")
-    if outcome not in OUTCOMES:
-        errors.append(f"outcome: {outcome!r} non valido; esiti ammessi: {OUTCOME_LIST}")
-    else:
-        if outcome != "COMPLETO" and not _text(doc.get("outcome_reason")):
-            errors.append(f"outcome_reason: motivo richiesto per un esito non COMPLETO (esiti: {OUTCOME_LIST})")
+    if outcome in OUTCOMES:
         if outcome == "COMPLETO" and perimeter_unknown:
             errors.append("outcome: COMPLETO incompatibile con perimetro ignoto (context.perimeter null); usare PARZIALE o BLOCCATO_DA_DATI")
         if outcome == "COMPLETO" and ctx_unknown:
@@ -257,7 +255,8 @@ def validate(doc):
             if rc.get("status") in OPEN_GAP:
                 errors.append(f"outcome: COMPLETO incompatibile con riconciliazione non confermata ({rc.get('id')}: {rc.get('status')})")
 
-    inds = _list(doc, "indicators", errors, required=True)
+    results = []
+    inds = _list(doc, "indicators", errors)
     byid = _ids(inds, "indicators", "IND", errors)
     for ind in inds:
         if not isinstance(ind, dict) or ind.get("id") not in byid:
@@ -293,6 +292,8 @@ def validate(doc):
                     errors.append(f"{tag}: input mancanti, richiesti status MANCANTE e reason (stati ammessi: {STATUS_LIST})")
             else:
                 exp = ratio(inp["numerator"], inp["denominator"])
+                if exp is not None or status == "NON_APPLICABILE":
+                    results.append(tag)
                 if exp is None:
                     if value is not None:
                         errors.append(f"{tag}.value: denominatore non positivo, il valore deve essere null")
@@ -341,10 +342,9 @@ def validate(doc):
                     errors.append(f"{tag}.declared_value.source.date: data ISO oppure null")
                 if dsrc is not None and isinstance(dsrc, dict) and dsrc.get("examined") is True:
                     errors.append(f"{tag}.declared_value.source.examined: deve essere false (dichiarazione non esaminata)")
-    if outcome == "BLOCCATO_DA_DATI":
-        for ind in inds:
-            if isinstance(ind, dict) and ind.get("kind") == "ratio" and ind.get("value") is not None:
-                errors.append(f"outcome: BLOCCATO_DA_DATI incompatibile con l'indicatore {ind.get('id')} calcolato; con almeno un indicatore calcolabile l'esito è PARZIALE")
+    common.outcome_ok(doc, errors, results, common.conflict_ids(doc))
+    if outcome == "COMPLETO":
+        common.complete_sweep(doc, errors)
     if ctx.get("currency") is None:
         for ind in inds:
             if (isinstance(ind, dict) and ind.get("kind") == "amount" and ind.get("value") is not None

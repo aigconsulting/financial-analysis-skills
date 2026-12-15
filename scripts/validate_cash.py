@@ -19,6 +19,13 @@ import re
 import sys
 from datetime import date
 
+try:
+    from scripts import common
+except ImportError:  # esecuzione diretta
+    import os
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import common
+
 STATUSES = (
     "VERIFICATO", "DICHIARATO", "DA_CONFERMARE", "NON_VERIFICABILE", "CONFLITTO_FONTI",
     "IPOTESI", "PROPOSTA", "DECISIONE_APPROVATA", "MANCANTE", "NON_APPLICABILE",
@@ -220,11 +227,7 @@ def validate(doc):
     cur_ctx = cur_ctx_raw.strip().upper() if _text(cur_ctx_raw) else None
 
     outcome = doc.get("outcome")
-    if outcome not in OUTCOMES:
-        errors.append(f"outcome: {outcome!r} non valido; esiti ammessi: {OUTCOME_LIST}")
-    else:
-        if outcome != "COMPLETO" and not _text(doc.get("outcome_reason")):
-            errors.append(f"outcome_reason: motivo richiesto per un esito non COMPLETO (esiti: {OUTCOME_LIST})")
+    if outcome in OUTCOMES:
         if outcome == "COMPLETO" and perimeter_unknown:
             errors.append("outcome: COMPLETO incompatibile con perimetro ignoto (context.perimeter null); usare PARZIALE o BLOCCATO_DA_DATI")
         if outcome == "COMPLETO" and ctx_unknown:
@@ -496,6 +499,8 @@ def validate(doc):
             errors.append("outcome: COMPLETO richiede almeno una posizione netta calcolata")
         for r in list(bal.values()) + list(flw.values()):
             i = r["id"]
+            if r["id"] in flw and r.get("status") == "NON_APPLICABILE":
+                continue  # categoria dichiarata assente, con riferimento
             if r.get("status") != "VERIFICATO":
                 errors.append(f"outcome: COMPLETO richiede dati VERIFICATI con fonte esaminata, {i} è {r.get('status')} (una previsione è IPOTESI)")
             if r.get("indicative"):
@@ -506,6 +511,8 @@ def validate(doc):
             if b.get("account") is None:
                 errors.append(f"outcome: COMPLETO incompatibile con conto non indicato ({b['id']})")
         for f in flw.values():
+            if f.get("status") == "NON_APPLICABILE":
+                continue
             if f.get("period") is None:
                 errors.append(f"outcome: COMPLETO incompatibile con periodo non indicato ({f['id']})")
             if f.get("due_date") is None:
@@ -526,14 +533,10 @@ def validate(doc):
         for rc in recon.values():
             if rc.get("status") in OPEN_GAP:
                 errors.append(f"outcome: COMPLETO incompatibile con riconciliazione non confermata ({rc['id']}: {rc.get('status')})")
-    if outcome == "BLOCCATO_DA_DATI":
-        for p in pos.values():
-            if p.get("closing") is not None:
-                errors.append(f"outcome: BLOCCATO_DA_DATI incompatibile con la posizione {p['id']} calcolata; con almeno una posizione calcolata l'esito è PARZIALE")
-    if outcome == "BLOCCATO_DA_FONTI":
-        for p in pos.values():
-            if p.get("closing") is not None:
-                errors.append(f"outcome: BLOCCATO_DA_FONTI incompatibile con la posizione {p['id']} calcolata; con almeno una posizione calcolata l'esito è PARZIALE (la fonte mancante resta tra le lacune)")
+    results = [p["id"] for p in pos.values() if _num(p.get("closing"))]
+    common.outcome_ok(doc, errors, results, common.conflict_ids(doc))
+    if outcome == "COMPLETO":
+        common.complete_sweep(doc, errors)
     if cur_ctx is None:
         for p in pos.values():
             if p.get("closing") is not None:

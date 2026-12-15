@@ -19,10 +19,12 @@ from datetime import date
 
 try:
     from scripts.indicators import ratio, days
+    from scripts import common
 except ImportError:  # esecuzione diretta
     import os
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     from indicators import ratio, days
+    import common
 
 STATUSES = (
     "VERIFICATO", "DICHIARATO", "DA_CONFERMARE", "NON_VERIFICABILE", "CONFLITTO_FONTI",
@@ -211,11 +213,8 @@ def validate(doc):
     as_of_m = ctx["as_of"][:7] if _iso(ctx.get("as_of")) else None
 
     outcome = doc.get("outcome")
-    if outcome not in OUTCOMES:
-        errors.append(f"outcome: {outcome!r} non valido; esiti ammessi: {OUTCOME_LIST}")
-    else:
-        if outcome != "COMPLETO" and not _text(doc.get("outcome_reason")):
-            errors.append(f"outcome_reason: motivo richiesto per un esito non COMPLETO (esiti: {OUTCOME_LIST})")
+    results = []
+    if outcome in OUTCOMES:
         if outcome == "COMPLETO" and perimeter_unknown:
             errors.append("outcome: COMPLETO incompatibile con perimetro ignoto (context.perimeter null); usare PARZIALE o BLOCCATO_DA_DATI")
         if outcome == "COMPLETO" and ctx_unknown:
@@ -374,6 +373,8 @@ def validate(doc):
                     expected = None
                 if expected is None:
                     reasons.append("denominatore non positivo o saldo negativo")
+                if expected is not None or status == "NON_APPLICABILE":
+                    results.append(t)
             if expected is None:
                 if ind.get("value") is not None:
                     errors.append(f"{t}.value: indicatore non calcolabile ({'; '.join(reasons)}); il valore deve essere null (non 0)")
@@ -473,6 +474,8 @@ def validate(doc):
         if not structural:
             continue
         if cur_val is not None and ref_val is not None and homogeneous_ok and ref_rank is not None:
+            if _num(c.get("delta")):
+                results.append(t)
             delta = cur_val - ref_val
             direction = "UGUALE" if abs(delta) <= TOL else ("SUPERIORE" if delta > 0 else "INFERIORE")
             if not _num(c.get("delta")) or not _same(c["delta"], delta):
@@ -542,10 +545,9 @@ def validate(doc):
         for rc in recon.values():
             if rc.get("status") in OPEN_GAP:
                 errors.append(f"outcome: COMPLETO incompatibile con riconciliazione non confermata ({rc['id']}: {rc.get('status')})")
-    if outcome in ("BLOCCATO_DA_DATI", "BLOCCATO_DA_FONTI"):
-        for x in inds.values():
-            if _ival(x) is not None:
-                errors.append(f"outcome: {outcome} incompatibile con l'indicatore {x['id']} calcolato o dichiarato; con almeno un indicatore l'esito è PARZIALE (il dato o la fonte mancante resta tra le lacune)")
+    common.outcome_ok(doc, errors, results, common.conflict_ids(doc))
+    if outcome == "COMPLETO":
+        common.complete_sweep(doc, errors)
     return errors
 
 

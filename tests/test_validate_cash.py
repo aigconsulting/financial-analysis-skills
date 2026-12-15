@@ -293,12 +293,22 @@ class ValidateCash(unittest.TestCase):
         a["positions"][0].update(opening=None, opening_position_id=None)
         self.assertEqual([e for e in validate(a) if "BLOCCATO_DA_DATI" in e], [])
 
-    def test_blocked_by_sources_with_reason(self):
-        a = sample(); a["outcome"] = "BLOCCATO_DA_FONTI"; a["outcome_reason"] = "estratto conto citato ma non fornito"
+    def test_blocked_by_sources_only_with_conflict(self):
+        a = sample(); a["outcome"] = "BLOCCATO_DA_FONTI"; a["outcome_reason"] = "saldi in conflitto"
         self.bad(a, "BLOCCATO_DA_FONTI incompatibile")  # una posizione è calcolata: PARZIALE
         a["positions"] = [by(a, "positions", "POS-02")]
-        a["positions"][0].update(opening=None, opening_position_id=None)
+        a["positions"][0].update(opening=None, inflows=None, opening_position_id=None)
+        # documento citato e non fornito: non è un conflitto fra fonti, l'esito è BLOCCATO_DA_DATI
+        self.bad(a, "BLOCCATO_DA_FONTI solo con un dato essenziale in CONFLITTO_FONTI")
+        c = by(a, "balances", "CAS-01")
+        c.update(amount=None, status="CONFLITTO_FONTI", reason="due fonti discordanti", source=None,
+                 sources=[{"ref": "Estratto conto demo", "date": "2025-12-31", "amount": 120000},
+                          {"ref": "File di tesoreria demo", "date": "2025-12-31", "amount": 118500}])
         self.assertEqual([e for e in validate(a) if "BLOCCATO_DA_FONTI" in e], [])
+        a["outcome"] = "BLOCCATO_DA_DATI"
+        self.assertEqual([e for e in validate(a) if "outcome" in e], [])
+        a["outcome"] = "PARZIALE"
+        self.bad(a, "PARZIALE richiede almeno un risultato")
 
     # garanzie e giudizi
     def test_no_guarantee_rating_threshold_or_advice(self):

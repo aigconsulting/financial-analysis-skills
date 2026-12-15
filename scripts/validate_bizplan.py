@@ -19,6 +19,13 @@ import re
 import sys
 from datetime import date
 
+try:
+    from scripts import common
+except ImportError:  # esecuzione diretta
+    import os
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import common
+
 STATUSES = (
     "VERIFICATO", "DICHIARATO", "DA_CONFERMARE", "NON_VERIFICABILE", "CONFLITTO_FONTI",
     "IPOTESI", "PROPOSTA", "DECISIONE_APPROVATA", "MANCANTE", "NON_APPLICABILE",
@@ -246,11 +253,8 @@ def validate(doc):
     as_of_m = ctx["as_of"][:7] if _iso(ctx.get("as_of")) else None
 
     outcome = doc.get("outcome")
-    if outcome not in OUTCOMES:
-        errors.append(f"outcome: {outcome!r} non valido; esiti ammessi: {OUTCOME_LIST}")
-    else:
-        if outcome != "COMPLETO" and not _text(doc.get("outcome_reason")):
-            errors.append(f"outcome_reason: motivo richiesto per un esito non COMPLETO (esiti: {OUTCOME_LIST})")
+    results = []
+    if outcome in OUTCOMES:
         if outcome == "COMPLETO" and perimeter_unknown:
             errors.append("outcome: COMPLETO incompatibile con perimetro ignoto (context.perimeter null); usare PARZIALE o BLOCCATO_DA_DATI")
         if outcome == "COMPLETO" and ctx_unknown:
@@ -351,6 +355,7 @@ def validate(doc):
                         if x not in aids:
                             errors.append(f"{t}.assumption_ids: deve includere {x}")
                     if _usable_asm(av) and _usable_asm(ap):
+                        results.append(t)
                         exp = av["value"] * ap["value"]
                         if not _num(ln.get("value")) or not _same(ln["value"], exp):
                             errors.append(f"{t}.value: {ln.get('value')!r} diverso da volume x prezzo ricalcolato {exp!r} ({vol} x {pri})")
@@ -417,6 +422,7 @@ def validate(doc):
             if rc.get("status") not in NO_DATA or not _text(rc.get("reason")):
                 errors.append(f"{t}: non calcolabile, richiesti uno stato tra {NO_DATA_LIST} e reason")
         else:
+            results.append(t)
             v = {i: ln["value"] for i, ln in by_item.items()}
             if rk == "CE_RISULTATO":
                 diff = (v["RICAVI"] - v["COSTI_VARIABILI"] - v["COSTI_FISSI"] - v["AMMORTAMENTI"] - v["ONERI_FINANZIARI"]
@@ -460,15 +466,21 @@ def validate(doc):
                 errors.append(f"outcome: COMPLETO incompatibile con valori indicativi ({i})")
             if a.get("status") != "NON_APPLICABILE" and (a.get("category") is None or a.get("period") is None or a.get("unit") is None):
                 errors.append(f"outcome: COMPLETO incompatibile con categoria, periodo o unità non indicati ({i})")
-            if a.get("status") in ("IPOTESI", "DECISIONE_APPROVATA") and not (isinstance(a.get("source"), dict) and _text(a["source"].get("ref"))):
-                errors.append(f"outcome: COMPLETO richiede il riferimento (messaggio) di ogni ipotesi ({i})")
+            if a.get("status") in ("IPOTESI", "DECISIONE_APPROVATA"):
+                src = a.get("source")
+                if not (isinstance(src, dict) and _text(src.get("ref")) and _iso(src.get("date")) and src.get("examined") is True):
+                    errors.append(f"outcome: COMPLETO richiede ipotesi documentate in una fonte esaminata e datata ({i}); "
+                                  "ipotesi solo dichiarate in chat danno PARZIALE")
         for ln in lines.values():
             i = ln["id"]
             if ln.get("forecast") is True:
                 if ln.get("status") != "IPOTESI":
                     errors.append(f"outcome: COMPLETO richiede previsioni IPOTESI con valore noto ({i}: {ln.get('status')})")
-                if not ln.get("assumption_ids"):
-                    errors.append(f"outcome: COMPLETO richiede che ogni voce prevista rimandi alle sue ipotesi (assumption_ids vuoto in {i})")
+                src = ln.get("source")
+                documented = isinstance(src, dict) and _text(src.get("ref")) and _iso(src.get("date")) and src.get("examined") is True
+                if not ln.get("assumption_ids") and not documented:
+                    errors.append(f"outcome: COMPLETO richiede che ogni voce prevista rimandi alle sue ipotesi o al documento "
+                                  f"esaminato che la riporta (assumption_ids vuoto e fonte non esaminata in {i})")
             elif ln.get("status") != "VERIFICATO":
                 errors.append(f"outcome: COMPLETO richiede voci storiche VERIFICATE con fonte esaminata, {i} è {ln.get('status')}")
             if ln.get("indicative"):
@@ -477,9 +489,10 @@ def validate(doc):
                 errors.append(f"outcome: COMPLETO incompatibile con periodo non indicato ({i})")
             if (ln.get("currency") or "").strip().upper() != (cur_ctx or ""):
                 errors.append(f"outcome: COMPLETO incompatibile con valuta non omogenea o ignota ({i})")
-        for p in sorted({ln["period"] for ln in lines.values() if ln.get("period")}):
-            for rk in REC_KINDS:
-                if not any(r.get("kind") == rk and r.get("period") == p and r.get("result") == "QUADRA" for r in recon.values()):
+        # per ogni periodo, la riconciliazione di ciascun prospetto (CE, SP, RF) che ha voci in quel periodo
+        for p, st in sorted({(ln["period"], ln.get("statement")) for ln in lines.values() if ln.get("period")}):
+            for rk, (stmt, _, _) in REC_KINDS.items():
+                if stmt == st and not any(r.get("kind") == rk and r.get("period") == p and r.get("result") == "QUADRA" for r in recon.values()):
                     errors.append(f"outcome: COMPLETO richiede la riconciliazione {rk} quadrata per il periodo {p}")
         for r in recon.values():
             if r.get("result") != "QUADRA":
@@ -487,10 +500,13 @@ def validate(doc):
         for g in gaps:
             if isinstance(g, dict) and g.get("status") in OPEN_GAP:
                 errors.append(f"outcome: COMPLETO incompatibile con lacune aperte ({g.get('id')}: {g.get('status')})")
-    if outcome in ("BLOCCATO_DA_DATI", "BLOCCATO_DA_FONTI"):
-        for r in recon.values():
-            if r.get("result") is not None:
-                errors.append(f"outcome: {outcome} incompatibile con la riconciliazione {r['id']} calcolata; con almeno una riconciliazione calcolata l'esito è PARZIALE (la fonte o il dato mancante resta tra le lacune)")
+    common.outcome_ok(doc, errors, results, common.conflict_ids(doc))
+    if outcome == "COMPLETO":
+        # in un piano le previsioni e le ipotesi su cui poggiano sono IPOTESI per natura: esenti, se documentate
+        exempt = {a["id"] for a in asm.values() if a.get("status") in ("IPOTESI", "DECISIONE_APPROVATA")}
+        exempt |= {ln["id"] for ln in lines.values() if ln.get("forecast") is True and ln.get("status") == "IPOTESI"}
+        exempt |= {r["id"] for r in recon.values() if r.get("status") == "IPOTESI" and r.get("result") == "QUADRA"}
+        common.complete_sweep(doc, errors, exempt)
     return errors
 
 

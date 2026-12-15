@@ -18,7 +18,21 @@ Bilanci o prospetti identificati, periodo, valuta, perimetro (individuale o cons
 5. **EBITDA** solo con riconciliazione esplicita (voci e fonte); **DSCR** solo con CFADS dichiarato e servizio del debito: il CFADS non si ricava dall'EBITDA.
 6. **Nessuna soglia.** Non dire se un valore è "buono" o "cattivo", non usare benchmark universali né rating. Un confronto con un benchmark è ammesso solo se fornito, documentato e omogeneo, ed è riportato come tale.
 7. **Serie e anomalie.** Restituire la serie storica con eventuali discontinuità e lacune; le anomalie sono segnalazioni da verificare, non conclusioni.
-8. **Validare** con `python3 scripts/validate_analysis.py <analisi.json>` e riportare l'esito (`COMPLETO`, `PARZIALE`, `BLOCCATO_DA_DATI`, `BLOCCATO_DA_FONTI`) con il motivo.
+8. **Validare** dalla radice del repo con `python3 scripts/validate_analysis.py <analisi.json>` e riportare l'esito con il motivo (sezione Esiti).
+
+## Esiti
+Sezione comune alle cinque skill del repo (stesso testo in ogni SKILL.md), applicata dal validatore con `scripts/common.py` (`outcome_ok`, `complete_sweep`).
+
+Un **risultato** è un valore calcolato con il motore del repo (`scripts/indicators.py`) da dati noti: indicatore, totale, posizione netta, riconciliazione o differenza, ricavo da volume × prezzo, confronto con `delta`. È un risultato anche la risposta «non calcolabile» del motore su input tutti noti (denominatore non positivo: `value` `null`, stato `NON_APPLICABILE`). Non sono risultati: un valore solo dichiarato (`declared_value`), un importo indicativo, un record `NON_APPLICABILE` dichiarato dall'utente, una richiesta rifiutata.
+
+- `BLOCCATO_DA_DATI`: nessun risultato, per dati mancanti; vale anche quando la scheda registra valori dichiarati, documenti citati e non forniti o richieste rifiutate.
+- `BLOCCATO_DA_FONTI`: nessun risultato e un dato essenziale nel suo insieme è in `CONFLITTO_FONTI` (almeno due fonti distinte e datate): nessun risultato si produce senza scegliere fra le fonti, e la skill non sceglie.
+- `PARZIALE`: almeno un risultato, ma restano dati mancanti, da confermare, non esaminati (`DICHIARATO`), indicativi o `IPOTESI`, o lacune aperte.
+- `COMPLETO`: almeno un risultato, contesto senza `null`, tutti i dati essenziali `VERIFICATO` (o `NON_APPLICABILE` dichiarato con riferimento) e nessuna lacuna aperta: il validatore controlla ogni record con uno stato e le condizioni proprie della skill elencate sotto.
+
+**Precedenza.** Con almeno un risultato l'esito non è mai un blocco (`PARZIALE` o `COMPLETO`). Senza risultati: `BLOCCATO_DA_FONTI` solo se il conflitto è l'unico ostacolo (risolto il conflitto, i dati basterebbero per un risultato); se mancano anche altri dati, `BLOCCATO_DA_DATI` e il conflitto resta tra le lacune. Ogni esito diverso da `COMPLETO` ha `outcome_reason`.
+
+**Condizioni proprie per `COMPLETO`.** Almeno un indicatore o una riconciliazione calcolati; ogni indicatore e riconciliazione `VERIFICATO` (o `NON_APPLICABILE`); nessun indicatore solo dichiarato.
 
 ## Output
 Analisi strutturata come in [analysis-template.md](references/analysis-template.md), con esempio sintetico in [example-analysis.json](references/example-analysis.json). Casi di prova: [test-cases.md](references/test-cases.md).

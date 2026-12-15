@@ -14,10 +14,12 @@ from datetime import date
 
 try:
     from scripts.indicators import ratio, days
+    from scripts import common
 except ImportError:  # esecuzione diretta
     import os
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     from indicators import ratio, days
+    import common
 
 STATUSES = {
     "VERIFICATO", "DICHIARATO", "DA_CONFERMARE", "NON_VERIFICABILE", "CONFLITTO_FONTI",
@@ -99,12 +101,7 @@ def validate(doc):
     if not _iso(ctx.get("as_of")):
         errors.append("context.as_of: data ISO richiesta")
 
-    outcome = doc.get("outcome")
-    if outcome not in OUTCOMES:
-        errors.append(f"outcome: uno tra {sorted(OUTCOMES)}")
-    elif outcome != "COMPLETO" and not _text(doc.get("outcome_reason")):
-        errors.append("outcome_reason: motivo richiesto per un esito non COMPLETO")
-
+    results = []
     recons = doc.get("reconciliations", [])
     recon_by_id = {}
     if not isinstance(recons, list):
@@ -120,6 +117,7 @@ def validate(doc):
             errors.append(f"{rid}.status: fuori dal vocabolario comune")
         vals = [rc.get(k) for k in ("assets", "liabilities", "equity")]
         if all(_num(v) for v in vals):
+            results.append(rid)
             diff = vals[0] - (vals[1] + vals[2])
             if abs(diff) > TOL and rc.get("status") == "VERIFICATO":
                 errors.append(f"{rid}: attivo diverso da passivo + patrimonio netto (differenza {diff}) ma stato VERIFICATO")
@@ -128,10 +126,10 @@ def validate(doc):
         elif rc.get("status") == "VERIFICATO":
             errors.append(f"{rid}: VERIFICATO senza i tre valori numerici")
 
-    inds = doc.get("indicators")
-    if not isinstance(inds, list) or not inds:
-        errors.append("indicators: elenco non vuoto richiesto")
-        return errors
+    inds = doc.get("indicators", [])
+    if not isinstance(inds, list):
+        errors.append("indicators: elenco richiesto (vuoto ammesso con esito BLOCCATO_*)")
+        inds = []
     seen = set()
     for n, ind in enumerate(inds):
         iid = ind.get("id") if isinstance(ind, dict) else None
@@ -160,6 +158,8 @@ def validate(doc):
             errors.append(f"{tag}.source: ref e date ISO richiesti per uno stato {status}")
 
         computable, expected = _expected(ind, errors, tag)
+        if computable and (expected is not None or status == "NON_APPLICABILE"):
+            results.append(tag)
         if computable:
             if expected is None:
                 if value is not None:
@@ -190,6 +190,10 @@ def validate(doc):
             lab = (ind.get("inputs_labels") or {}).get("numerator")
             if not _text(lab) or "CFADS" not in lab.upper() or "EBITDA" in lab.upper():
                 errors.append(f"{tag}: il numeratore del DSCR deve essere dichiarato come CFADS (non EBITDA)")
+
+    outcome = common.outcome_ok(doc, errors, results, common.conflict_ids(doc))
+    if outcome == "COMPLETO":
+        common.complete_sweep(doc, errors)
     return errors
 
 
